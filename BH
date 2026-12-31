@@ -1,0 +1,997 @@
+-- ==========================================
+-- BHR VIP MAX - BLOO SPIN (10/10 RPG RMB FOV AIM + GUN FIRE AIM + ANTI-FLING OFF + SHORT NAME ESP)
+-- ==========================================
+
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local Workspace = game:GetService("Workspace")
+local UserInputService = game:GetService("UserInputService")
+local CoreGui = game:GetService("CoreGui")
+local Stats = game:GetService("Stats")
+local TextService = game:GetService("TextService")
+
+local localPlayer = Players.LocalPlayer
+if not localPlayer then return end
+
+local function SafeCall(fn, ...)
+	local ok, res = pcall(fn, ...)
+	if ok then return res end
+	return nil
+end
+
+local function getGuiParent()
+	local cg = SafeCall(function() return CoreGui end)
+	if cg then
+		local probeOk = SafeCall(function()
+			local f = Instance.new("Folder")
+			f.Name = "BHR_Probe"
+			f.Parent = cg
+			f:Destroy()
+		end)
+		if probeOk ~= nil then
+			return cg
+		end
+	end
+	return localPlayer:WaitForChild("PlayerGui")
+end
+
+local guiParent = getGuiParent()
+local env = _G
+if type(getgenv) == "function" then
+	local ok, g = pcall(getgenv)
+	if ok and type(g) == "table" then
+		env = g
+	end
+end
+
+SafeCall(function() RunService:UnbindFromRenderStep("BHR_AimLock") end)
+if type(env.BHR_AimConn) == "userdata" or type(env.BHR_AimConn) == "RBXScriptConnection" then
+	SafeCall(function() env.BHR_AimConn:Disconnect() end)
+	env.BHR_AimConn = nil
+end
+if type(env.BHR_Connections) == "table" then
+	for _, conn in ipairs(env.BHR_Connections) do
+		SafeCall(function() conn:Disconnect() end)
+	end
+end
+env.BHR_Connections = {}
+
+local function trackConn(conn)
+	if conn then table.insert(env.BHR_Connections, conn) end
+	return conn
+end
+
+local containers = { guiParent }
+local pg = SafeCall(function() return localPlayer:FindFirstChild("PlayerGui") end)
+if pg and pg ~= guiParent then table.insert(containers, pg) end
+
+for _, container in ipairs(containers) do
+	for _, name in ipairs({ "BHR_FOV_GUI", "BHR_UI", "BHR_ESP_GUI" }) do
+		local old = container:FindFirstChild(name)
+		if old then SafeCall(function() old:Destroy() end) end
+	end
+end
+
+local CFG = (type(env.BHR_Config) == "table" and env.BHR_Config) or {}
+env.BHR_Config = CFG
+
+local MAP_NAME = "Bloo spin"
+
+local AUTO_DRINK_ENABLED = (CFG.AUTO_DRINK_ENABLED ~= nil) and CFG.AUTO_DRINK_ENABLED or true
+local DRINK_HOLD_TIME = CFG.DRINK_HOLD_TIME or 3.5
+local DRINK_COOLDOWN = CFG.DRINK_COOLDOWN or 11.0
+local DRINK_RETRY_DELAY = CFG.DRINK_RETRY_DELAY or 0.8
+
+local FOV_SIZE = CFG.FOV_SIZE or 190
+local SHOW_FOV = (CFG.SHOW_FOV ~= nil) and CFG.SHOW_FOV or true
+local AIM_RANGE = CFG.AIM_RANGE or 1800
+local ESP_MAX_DIST = CFG.ESP_MAX_DIST or 1200
+local WEAPON_ESP_ENABLED = (CFG.WEAPON_ESP_ENABLED ~= nil) and CFG.WEAPON_ESP_ENABLED or true
+local LOOT_ESP_ENABLED = (CFG.LOOT_ESP_ENABLED ~= nil) and CFG.LOOT_ESP_ENABLED or true
+
+local WALL_CHECK_AIM = (CFG.WALL_CHECK_AIM ~= nil) and CFG.WALL_CHECK_AIM or false
+local TEAM_CHECK = (CFG.TEAM_CHECK ~= nil) and CFG.TEAM_CHECK or false
+local IGNORE_DOWNED = (CFG.IGNORE_DOWNED ~= nil) and CFG.IGNORE_DOWNED or true
+local PREDICTION = (CFG.PREDICTION ~= nil) and CFG.PREDICTION or true
+local ESP_ENABLED = (CFG.ESP_ENABLED ~= nil) and CFG.ESP_ENABLED or true
+local ESP_BOX_ENABLED = (CFG.ESP_BOX_ENABLED ~= nil) and CFG.ESP_BOX_ENABLED or true
+local ESP_HL_ENABLED = (CFG.ESP_HL_ENABLED ~= nil) and CFG.ESP_HL_ENABLED or true
+local HIDE_PROT_ESP = (CFG.HIDE_PROT_ESP ~= nil) and CFG.HIDE_PROT_ESP or false
+local DRAG_ENABLED = (CFG.DRAG_ENABLED ~= nil) and CFG.DRAG_ENABLED or true
+
+local AIMBOT_ENABLED = (CFG.AIMBOT_ENABLED ~= nil) and CFG.AIMBOT_ENABLED or true
+local AIM_LOCK_ENABLED = false
+local AIM_MODE = CFG.AIM_MODE or "V2"
+local AIM_PART = CFG.AIM_PART or "Head"
+local TOOL_FIRE_WINDOW = CFG.TOOL_FIRE_WINDOW or 0.28
+
+local PRIO_NEAREST = (CFG.PRIO_NEAREST ~= nil) and CFG.PRIO_NEAREST or true
+local PRIO_LOW_HP = (CFG.PRIO_LOW_HP ~= nil) and CFG.PRIO_LOW_HP or true
+local PRIO_VISIBLE = (CFG.PRIO_VISIBLE ~= nil) and CFG.PRIO_VISIBLE or true
+local STRONG_AIM_BOOST = true
+local SNAP_LOCK_AIM = true
+
+-- أنتي فلنق يبدأ OFF وتفعّله أنت يدوياً
+local ANTI_FLING_ENABLED = false
+CFG.ANTI_FLING_ENABLED = false
+
+local ANTI_AIM_ENABLED = (CFG.ANTI_AIM_ENABLED ~= nil) and CFG.ANTI_AIM_ENABLED or false
+local ANTI_AIM_JITTER = (CFG.ANTI_AIM_JITTER ~= nil) and CFG.ANTI_AIM_JITTER or false
+local ANTI_AIM_SPEED = CFG.ANTI_AIM_SPEED or 150
+local NO_PLAYER_COLLIDE = (CFG.NO_PLAYER_COLLIDE ~= nil) and CFG.NO_PLAYER_COLLIDE or true
+local FLING_POWER = CFG.FLING_POWER or 11000
+local FLING_DURATION = CFG.FLING_DURATION or 0.45
+
+local CUSTOM_SPEED_ENABLED = (CFG.CUSTOM_SPEED_ENABLED ~= nil) and CFG.CUSTOM_SPEED_ENABLED or false
+local WALK_SPEED_VAL = CFG.WALK_SPEED_VAL or 24
+local JUMP_POWER_VAL = CFG.JUMP_POWER_VAL or 60
+local INF_JUMP_ENABLED = (CFG.INF_JUMP_ENABLED ~= nil) and CFG.INF_JUMP_ENABLED or false
+local INF_STAM_ENABLED = (CFG.INF_STAM_ENABLED ~= nil) and CFG.INF_STAM_ENABLED or false
+local NOCLIP_ENABLED = (CFG.NOCLIP_ENABLED ~= nil) and CFG.NOCLIP_ENABLED or false
+
+local GUN_SMOOTH = 1.0
+local GUN_LEAD_FACTOR = CFG.GUN_LEAD_FACTOR or 0.025
+local GUN_BULLET_SPEED = CFG.GUN_BULLET_SPEED or 1350
+local RPG_AUTO = true
+local RPG_SPEED = CFG.RPG_SPEED or 195
+local RPG_BASE_DELAY = CFG.RPG_BASE_DELAY or 0.02
+local RPG_STRAFE_WEIGHT = CFG.RPG_STRAFE_WEIGHT or 0.07
+local RPG_LONG_ARC = CFG.RPG_LONG_ARC or 0.015
+local RIGHT_STICK_DEADZONE = CFG.RIGHT_STICK_DEADZONE or 0.42
+
+local WEAPON_ID_MAP = (type(CFG.WEAPON_ID_MAP) == "table" and CFG.WEAPON_ID_MAP) or {}
+CFG.WEAPON_ID_MAP = WEAPON_ID_MAP
+
+local NOT_WEAPON = {
+	"fists", "hand", "unarmed", "bag", "car", "vehicle", "bike", "boat",
+	"plane", "heli", "truck", "seat", "chair", "energy shot",
+}
+
+local inCar = false
+local protectedPlayers = {}
+local isDrinkingNow = false
+local isFlingingNow = false
+local scriptActive = true
+local selectedSpinTarget = nil
+
+local fireSnap = false
+local isFiring = false
+local toolFiring = false
+local l2Held = false
+local rmbHeld = false
+local rightStickVec = Vector2.zero
+
+local lockedTarget = nil
+local lastTargetPos = nil
+local smoothedVel = Vector3.zero
+local prevSmoothedVel = Vector3.zero
+local targetAccel = Vector3.zero
+local trackedToolConns = {}
+local noclipParts = {}
+local aaAngle = 0
+local avatarCache = {}
+local lastEspTick = 0
+
+local espList = {}
+local protButtons = {}
+
+local RARITY_WORDS = {
+	"mythic", "mythical", "legendary", "epic", "rare",
+	"uncommon", "common", "exotic", "secret", "godly",
+	"unique", "limited", "special", "ultra",
+}
+
+local function stripNumbers(name)
+	if type(name) ~= "string" then return "" end
+	local cleaned = name
+		:gsub("%b()", "")
+		:gsub("%b[]", "")
+		:gsub("%f[%d]%d+%f[%D]", "")
+	for _, r in ipairs(RARITY_WORDS) do
+		cleaned = cleaned:gsub("%f[%a]" .. r .. "%f[%A]", "")
+		cleaned = cleaned:gsub("%f[%a]" .. r:sub(1, 1):upper() .. r:sub(2) .. "%f[%A]", "")
+		cleaned = cleaned:gsub("%f[%a]" .. r:upper() .. "%f[%A]", "")
+	end
+	cleaned = cleaned:gsub("%s*[|%-:/]+%s*", " "):gsub("%s+", " "):match("^%s*(.-)%s*$")
+	return cleaned or ""
+end
+
+local function normalizeWeaponKey(name)
+	local k = tostring(name or ""):gsub("^%[E%]%s*", ""):lower():gsub("%s+", " "):match("^%s*(.-)%s*$")
+	return k or ""
+end
+
+local function getAvatarUrl(player)
+	if not player then return "" end
+	if avatarCache[player.UserId] then return avatarCache[player.UserId] end
+	local url = ""
+	SafeCall(function()
+		local content = Players:GetUserThumbnailAsync(player.UserId, Enum.ThumbnailType.HeadShot, Enum.ThumbnailSize.Size150x150)
+		if type(content) == "string" and content ~= "" then
+			url = content
+			avatarCache[player.UserId] = content
+		end
+	end)
+	return url
+end
+
+local function isWeaponName(name)
+	if type(name) ~= "string" or name == "" then return false end
+	local n = name:lower()
+	for _, b in ipairs(NOT_WEAPON) do
+		if string.find(n, b, 1, true) then return false end
+	end
+	return true
+end
+
+local function getSavedLoadout(plr)
+	local out = {}
+	if not plr or not plr.Parent then return out end
+	local raw = SafeCall(function() return plr:GetAttribute("XXSavedLoadout") end)
+	if type(raw) == "table" then
+		for _, name in ipairs(raw) do
+			local mapped = stripNumbers(WEAPON_ID_MAP[tostring(name)] or tostring(name))
+			if mapped ~= "" and isWeaponName(mapped) then table.insert(out, mapped) end
+		end
+	elseif type(raw) == "string" then
+		for name in string.gmatch(raw, '"([^"]+)"') do
+			local mapped = stripNumbers(WEAPON_ID_MAP[name] or name)
+			if mapped ~= "" and isWeaponName(mapped) then table.insert(out, mapped) end
+		end
+	end
+	return out
+end
+
+local function getWeaponTier(name)
+	local n = (name or ""):lower()
+	if string.find(n, "rpg", 1, true) or string.find(n, "rocket", 1, true) or string.find(n, "launcher", 1, true) or string.find(n, "grenade", 1, true) then return 100 end
+	if string.find(n, "sniper", 1, true) or string.find(n, "awp", 1, true) or string.find(n, "barrett", 1, true) then return 90 end
+	if string.find(n, "shotgun", 1, true) or string.find(n, "pump", 1, true) or string.find(n, "spas", 1, true) then return 80 end
+	if string.find(n, "rifle", 1, true) or string.find(n, "ak", 1, true) or string.find(n, "m4", 1, true) or string.find(n, "scar", 1, true) then return 70 end
+	if string.find(n, "smg", 1, true) or string.find(n, "mp5", 1, true) or string.find(n, "uzi", 1, true) then return 60 end
+	if string.find(n, "pistol", 1, true) or string.find(n, "glock", 1, true) or string.find(n, "deagle", 1, true) then return 50 end
+	return 20
+end
+
+local function isIgnoredNonWeaponTool(name)
+	local n = (name or ""):lower()
+	return string.find(n, "drink", 1, true) or string.find(n, "energy", 1, true) or string.find(n, "med", 1, true) or string.find(n, "bandage", 1, true) or string.find(n, "phone", 1, true) or string.find(n, "card", 1, true)
+end
+
+local function getToolDisplayName(tool)
+	if not tool then return "" end
+	local rawName = tostring(tool.Name)
+	local candidate = (WEAPON_ID_MAP[rawName] and WEAPON_ID_MAP[rawName] ~= "") and WEAPON_ID_MAP[rawName] or nil
+	if not candidate then
+		local attrs = SafeCall(function() return tool:GetAttributes() end)
+		if type(attrs) == "table" then
+			for k, v in pairs(attrs) do
+				if type(v) == "string" and v ~= "" and not v:match("^%d+$") then
+					local kl = tostring(k):lower()
+					if string.find(kl, "name", 1, true) or string.find(kl, "weapon", 1, true) or string.find(kl, "gun", 1, true) then
+						candidate = v; break
+					end
+				end
+			end
+		end
+	end
+	if not candidate and tool.ToolTip and tool.ToolTip ~= "" and not tool.ToolTip:match("^%d+$") then
+		candidate = tool.ToolTip
+	end
+	return stripNumbers(candidate or rawName)
+end
+
+local function getPlayerWeaponsList(player)
+	if not player then return {} end
+	local items, seen = {}, {}
+	local function pushWeapon(rawName, equipped)
+		local realName = stripNumbers(rawName)
+		local key = normalizeWeaponKey(realName)
+		if key == "" or not isWeaponName(realName) then return end
+		if not seen[key] then
+			seen[key] = { name = realName, tier = getWeaponTier(realName), equipped = equipped }
+			table.insert(items, seen[key])
+		elseif equipped then
+			seen[key].equipped = true
+		end
+	end
+	local function collectFrom(container, equipped)
+		if not container then return end
+		for _, child in ipairs(container:GetChildren()) do
+			if child:IsA("Tool") and not isIgnoredNonWeaponTool(child.Name) then
+				pushWeapon(getToolDisplayName(child), equipped)
+			end
+		end
+	end
+	collectFrom(player.Character, true)
+	collectFrom(player:FindFirstChild("Backpack"), false)
+	if LOOT_ESP_ENABLED then
+		for _, wName in ipairs(getSavedLoadout(player)) do pushWeapon(wName, false) end
+	end
+	table.sort(items, function(a, b)
+		if a.tier ~= b.tier then return a.tier > b.tier end
+		if a.equipped ~= b.equipped then return a.equipped end
+		return a.name < b.name
+	end)
+	return items
+end
+
+local function getPlayerWeaponsSummary(player)
+	local items = getPlayerWeaponsList(player)
+	if #items == 0 then return "unarmed", "" end
+	local rest = {}
+	for i = 2, #items do table.insert(rest, (items[i].equipped and "[E] " or "") .. items[i].name) end
+	return items[1].name, table.concat(rest, " | ")
+end
+
+-- ===== FOV & UI =====
+local fovGui = Instance.new("ScreenGui"); fovGui.Name = "BHR_FOV_GUI"; fovGui.ResetOnSpawn = false; fovGui.IgnoreGuiInset = true; fovGui.DisplayOrder = 150; fovGui.Parent = guiParent
+local fovFrame = Instance.new("Frame"); fovFrame.Size = UDim2.fromOffset(FOV_SIZE, FOV_SIZE); fovFrame.Position = UDim2.new(0.5, -FOV_SIZE / 2, 0.5, -FOV_SIZE / 2); fovFrame.BackgroundTransparency = 1; fovFrame.Parent = fovGui
+Instance.new("UICorner", fovFrame).CornerRadius = UDim.new(1, 0)
+local fovStroke = Instance.new("UIStroke"); fovStroke.Thickness = 2.5; fovStroke.Color = Color3.fromRGB(255, 0, 0); fovStroke.Parent = fovFrame
+
+local screenGui = Instance.new("ScreenGui"); screenGui.Name = "BHR_UI"; screenGui.ResetOnSpawn = false; screenGui.IgnoreGuiInset = true; screenGui.DisplayOrder = 999; screenGui.Parent = guiParent
+local mainFrame = Instance.new("Frame"); mainFrame.Size = UDim2.fromOffset(605, 255); mainFrame.Position = UDim2.new(0.5, -302, 0.5, -127); mainFrame.BackgroundColor3 = Color3.fromRGB(0, 0, 0); mainFrame.BackgroundTransparency = 0.1; mainFrame.Active = true; mainFrame.Parent = screenGui
+Instance.new("UICorner", mainFrame).CornerRadius = UDim.new(0, 12)
+local mainStroke = Instance.new("UIStroke"); mainStroke.Thickness = 1.8; mainStroke.Color = Color3.fromRGB(255, 0, 0); mainStroke.Parent = mainFrame
+
+local vipPanel = Instance.new("Frame"); vipPanel.Size = UDim2.fromOffset(252, 255); vipPanel.Position = UDim2.new(1, 8, 0, 0); vipPanel.BackgroundColor3 = Color3.fromRGB(0, 0, 0); vipPanel.BackgroundTransparency = 0.1; vipPanel.Visible = false; vipPanel.Parent = mainFrame
+Instance.new("UICorner", vipPanel).CornerRadius = UDim.new(0, 12)
+local vipStroke = Instance.new("UIStroke"); vipStroke.Thickness = 1.8; vipStroke.Color = Color3.fromRGB(255, 0, 0); vipStroke.Parent = vipPanel
+local vipTitle = Instance.new("TextLabel"); vipTitle.Size = UDim2.new(1, -48, 0, 25); vipTitle.Position = UDim2.fromOffset(10, 5); vipTitle.BackgroundTransparency = 1; vipTitle.Text = "VIP+ " .. MAP_NAME; vipTitle.TextColor3 = Color3.fromRGB(255, 255, 255); vipTitle.TextScaled = true; vipTitle.Font = Enum.Font.GothamBold; vipTitle.TextXAlignment = Enum.TextXAlignment.Left; vipTitle.Parent = vipPanel
+local vipClose = Instance.new("TextButton"); vipClose.Size = UDim2.fromOffset(25, 25); vipClose.Position = UDim2.new(1, -35, 0, 5); vipClose.BackgroundColor3 = Color3.fromRGB(60, 60, 60); vipClose.Text = "X"; vipClose.TextColor3 = Color3.fromRGB(255, 255, 255); vipClose.TextScaled = true; vipClose.Font = Enum.Font.GothamBold; vipClose.Parent = vipPanel; Instance.new("UICorner", vipClose).CornerRadius = UDim.new(0, 5)
+local vipDivider = Instance.new("Frame"); vipDivider.Size = UDim2.new(1, -20, 0, 1); vipDivider.Position = UDim2.fromOffset(10, 35); vipDivider.BackgroundColor3 = Color3.fromRGB(80, 80, 80); vipDivider.Parent = vipPanel
+local vipScroll = Instance.new("ScrollingFrame"); vipScroll.Size = UDim2.new(1, -16, 1, -46); vipScroll.Position = UDim2.fromOffset(8, 42); vipScroll.BackgroundTransparency = 1; vipScroll.ScrollBarThickness = 4; vipScroll.Parent = vipPanel
+local vipLayout = Instance.new("UIListLayout"); vipLayout.Padding = UDim.new(0, 5); vipLayout.Parent = vipScroll
+local vipStrokes = {}
+
+local function makeVipToggle(labelText)
+	local btn = Instance.new("TextButton"); btn.Size = UDim2.new(1, -6, 0, 27); btn.BackgroundColor3 = Color3.fromRGB(28, 28, 28); btn.Text = labelText; btn.TextColor3 = Color3.fromRGB(255, 255, 255); btn.TextScaled = true; btn.Font = Enum.Font.GothamBold; btn.Parent = vipScroll; Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 6)
+	local st = Instance.new("UIStroke", btn); st.Thickness = 1; st.Transparency = 0.35; table.insert(vipStrokes, st); return btn
+end
+local function makeVipStepper(labelText, onMinus, onPlus)
+	local row = Instance.new("Frame"); row.Size = UDim2.new(1, -6, 0, 27); row.BackgroundColor3 = Color3.fromRGB(22, 22, 22); row.Parent = vipScroll; Instance.new("UICorner", row).CornerRadius = UDim.new(0, 6)
+	local st = Instance.new("UIStroke", row); st.Thickness = 1; st.Transparency = 0.45; table.insert(vipStrokes, st)
+	local lbl = Instance.new("TextLabel"); lbl.Size = UDim2.new(1, -66, 1, 0); lbl.Position = UDim2.fromOffset(6, 0); lbl.BackgroundTransparency = 1; lbl.Text = labelText; lbl.TextColor3 = Color3.fromRGB(255, 255, 255); lbl.TextScaled = true; lbl.Font = Enum.Font.GothamBold; lbl.TextXAlignment = Enum.TextXAlignment.Left; lbl.Parent = row
+	local minusBtn = Instance.new("TextButton"); minusBtn.Size = UDim2.fromOffset(26, 21); minusBtn.Position = UDim2.new(1, -58, 0.5, -10.5); minusBtn.BackgroundColor3 = Color3.fromRGB(45, 45, 45); minusBtn.Text = "-"; minusBtn.TextColor3 = Color3.fromRGB(255, 255, 255); minusBtn.TextScaled = true; minusBtn.Font = Enum.Font.GothamBold; minusBtn.Parent = row; Instance.new("UICorner", minusBtn).CornerRadius = UDim.new(0, 5)
+	local plusBtn = Instance.new("TextButton"); plusBtn.Size = UDim2.fromOffset(26, 21); plusBtn.Position = UDim2.new(1, -29, 0.5, -10.5); plusBtn.BackgroundColor3 = Color3.fromRGB(45, 45, 45); plusBtn.Text = "+"; plusBtn.TextColor3 = Color3.fromRGB(255, 255, 255); plusBtn.TextScaled = true; plusBtn.Font = Enum.Font.GothamBold; plusBtn.Parent = row; Instance.new("UICorner", plusBtn).CornerRadius = UDim.new(0, 5)
+	trackConn(minusBtn.MouseButton1Click:Connect(onMinus)); trackConn(plusBtn.MouseButton1Click:Connect(onPlus)); return lbl
+end
+
+local flingPowLbl = makeVipStepper("FLING PWR: " .. FLING_POWER, function() FLING_POWER = math.max(1500, FLING_POWER - 1500); CFG.FLING_POWER = FLING_POWER; flingPowLbl.Text = "FLING PWR: " .. FLING_POWER end, function() FLING_POWER = math.min(50000, FLING_POWER + 1500); CFG.FLING_POWER = FLING_POWER; flingPowLbl.Text = "FLING PWR: " .. FLING_POWER end)
+local aaSpdLbl = makeVipStepper("SPIN SPD: " .. ANTI_AIM_SPEED, function() ANTI_AIM_SPEED = math.max(10, ANTI_AIM_SPEED - 10); CFG.ANTI_AIM_SPEED = ANTI_AIM_SPEED; aaSpdLbl.Text = "SPIN SPD: " .. ANTI_AIM_SPEED end, function() ANTI_AIM_SPEED = math.min(300, ANTI_AIM_SPEED + 10); CFG.ANTI_AIM_SPEED = ANTI_AIM_SPEED; aaSpdLbl.Text = "SPIN SPD: " .. ANTI_AIM_SPEED end)
+local vipRangeLbl = makeVipStepper("RANGE: " .. AIM_RANGE, function() AIM_RANGE = math.max(150, AIM_RANGE - 150); CFG.AIM_RANGE = AIM_RANGE; vipRangeLbl.Text = "RANGE: " .. AIM_RANGE end, function() AIM_RANGE = math.min(5000, AIM_RANGE + 150); CFG.AIM_RANGE = AIM_RANGE; vipRangeLbl.Text = "RANGE: " .. AIM_RANGE end)
+local bulletLbl = makeVipStepper("BULLET: " .. GUN_BULLET_SPEED, function() GUN_BULLET_SPEED = math.max(150, GUN_BULLET_SPEED - 50); CFG.GUN_BULLET_SPEED = GUN_BULLET_SPEED; bulletLbl.Text = "BULLET: " .. GUN_BULLET_SPEED end, function() GUN_BULLET_SPEED = math.min(2500, GUN_BULLET_SPEED + 50); CFG.GUN_BULLET_SPEED = GUN_BULLET_SPEED; bulletLbl.Text = "BULLET: " .. GUN_BULLET_SPEED end)
+local walkLbl = makeVipStepper("WALK SPD: " .. WALK_SPEED_VAL, function() WALK_SPEED_VAL = math.max(16, WALK_SPEED_VAL - 4); CFG.WALK_SPEED_VAL = WALK_SPEED_VAL; walkLbl.Text = "WALK SPD: " .. WALK_SPEED_VAL end, function() WALK_SPEED_VAL = math.min(120, WALK_SPEED_VAL + 4); CFG.WALK_SPEED_VAL = WALK_SPEED_VAL; walkLbl.Text = "WALK SPD: " .. WALK_SPEED_VAL end)
+local jumpLbl = makeVipStepper("JUMP PWR: " .. JUMP_POWER_VAL, function() JUMP_POWER_VAL = math.max(30, JUMP_POWER_VAL - 10); CFG.JUMP_POWER_VAL = JUMP_POWER_VAL; jumpLbl.Text = "JUMP PWR: " .. JUMP_POWER_VAL end, function() JUMP_POWER_VAL = math.min(250, JUMP_POWER_VAL + 10); CFG.JUMP_POWER_VAL = JUMP_POWER_VAL; jumpLbl.Text = "JUMP PWR: " .. JUMP_POWER_VAL end)
+local cdLbl = makeVipStepper(string.format("CD: %.1fs", DRINK_COOLDOWN), function() DRINK_COOLDOWN = math.max(2.0, tonumber(string.format("%.1f", DRINK_COOLDOWN - 1.0)) or 2.0); CFG.DRINK_COOLDOWN = DRINK_COOLDOWN; cdLbl.Text = string.format("CD: %.1fs", DRINK_COOLDOWN) end, function() DRINK_COOLDOWN = math.min(60.0, tonumber(string.format("%.1f", DRINK_COOLDOWN + 1.0)) or 11.0); CFG.DRINK_COOLDOWN = DRINK_COOLDOWN; cdLbl.Text = string.format("CD: %.1fs", DRINK_COOLDOWN) end)
+
+local protAllVipBtn = makeVipToggle("حماية الكل")
+local unprotAllVipBtn = makeVipToggle("إلغاء حماية الكل")
+local resetAimVipBtn = makeVipToggle("تصفير القفل")
+local unloadVipBtn = makeVipToggle("إغلاق وتفكيك (UNLOAD)")
+task.defer(function() vipScroll.CanvasSize = UDim2.fromOffset(0, vipLayout.AbsoluteContentSize.Y + 12) end)
+
+local title = Instance.new("TextLabel"); title.Size = UDim2.fromOffset(135, 25); title.Position = UDim2.fromOffset(10, 5); title.BackgroundTransparency = 1; title.Text = "BHR | " .. MAP_NAME; title.TextColor3 = Color3.fromRGB(255, 255, 255); title.TextScaled = true; title.Font = Enum.Font.GothamBold; title.TextXAlignment = Enum.TextXAlignment.Left; title.Parent = mainFrame
+local status = Instance.new("TextLabel"); status.Size = UDim2.fromOffset(180, 25); status.Position = UDim2.fromOffset(148, 5); status.BackgroundTransparency = 1; status.Text = AIMBOT_ENABLED and "BLOO SPIN 10/10" or "ايمبوت اوف"; status.TextColor3 = AIMBOT_ENABLED and Color3.fromRGB(0, 255, 120) or Color3.fromRGB(255, 90, 90); status.TextScaled = true; status.Font = Enum.Font.GothamBold; status.TextXAlignment = Enum.TextXAlignment.Left; status.Parent = mainFrame
+local vipToggleBtn = Instance.new("TextButton"); vipToggleBtn.Size = UDim2.fromOffset(62, 25); vipToggleBtn.Position = UDim2.new(1, -206, 0, 5); vipToggleBtn.BackgroundColor3 = Color3.fromRGB(45, 30, 80); vipToggleBtn.Text = "VIP+"; vipToggleBtn.TextColor3 = Color3.fromRGB(255, 255, 255); vipToggleBtn.TextScaled = true; vipToggleBtn.Font = Enum.Font.GothamBold; vipToggleBtn.Parent = mainFrame; Instance.new("UICorner", vipToggleBtn).CornerRadius = UDim.new(0, 5)
+local dragToggleBtn = Instance.new("TextButton"); dragToggleBtn.Size = UDim2.fromOffset(96, 25); dragToggleBtn.Position = UDim2.new(1, -138, 0, 5); dragToggleBtn.BackgroundColor3 = Color3.fromRGB(35, 85, 55); dragToggleBtn.Text = "DRAG: ON"; dragToggleBtn.TextColor3 = Color3.fromRGB(255, 255, 255); dragToggleBtn.TextScaled = true; dragToggleBtn.Font = Enum.Font.GothamBold; dragToggleBtn.Parent = mainFrame; Instance.new("UICorner", dragToggleBtn).CornerRadius = UDim.new(0, 5)
+local closeButton = Instance.new("TextButton"); closeButton.Size = UDim2.fromOffset(25, 25); closeButton.Position = UDim2.new(1, -35, 0, 5); closeButton.BackgroundColor3 = Color3.fromRGB(60, 60, 60); closeButton.Text = "X"; closeButton.TextColor3 = Color3.fromRGB(255, 255, 255); closeButton.TextScaled = true; closeButton.Font = Enum.Font.GothamBold; closeButton.Parent = mainFrame; Instance.new("UICorner", closeButton).CornerRadius = UDim.new(0, 5)
+local divider = Instance.new("Frame"); divider.Size = UDim2.new(1, -20, 0, 1); divider.Position = UDim2.fromOffset(10, 35); divider.BackgroundColor3 = Color3.fromRGB(80, 80, 80); divider.Parent = mainFrame
+local dragHeader = Instance.new("Frame"); dragHeader.Size = UDim2.new(1, -210, 0, 35); dragHeader.BackgroundTransparency = 1; dragHeader.Active = true; dragHeader.Parent = mainFrame
+
+local optionsRow = Instance.new("Frame"); optionsRow.Size = UDim2.new(1, -20, 0, 38); optionsRow.Position = UDim2.fromOffset(10, 42); optionsRow.BackgroundTransparency = 1; optionsRow.Parent = mainFrame
+local optionsLayout = Instance.new("UIListLayout"); optionsLayout.FillDirection = Enum.FillDirection.Horizontal; optionsLayout.Padding = UDim.new(0, 4); optionsLayout.Parent = optionsRow
+
+local function makeOption(text, width)
+	local btn = Instance.new("TextButton"); btn.Size = UDim2.fromOffset(width, 34); btn.BackgroundColor3 = Color3.fromRGB(30, 30, 30); btn.Text = text; btn.TextColor3 = Color3.fromRGB(255, 255, 255); btn.TextScaled = true; btn.Font = Enum.Font.GothamBold; btn.Parent = optionsRow; Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 6)
+	local st = Instance.new("UIStroke"); st.Thickness = 1; st.Transparency = 0.4; st.Parent = btn; return btn, st
+end
+
+local modeButton, modeStroke = makeOption((AIM_MODE == "V3") and "AIM: V3 RPG" or ("AIM: " .. AIM_MODE), 82)
+local espButton, espStroke = makeOption(ESP_ENABLED and "ESP: ON" or "ESP: OFF", 60)
+local lootButton, lootStroke = makeOption(LOOT_ESP_ENABLED and "LOOT: ON" or "LOOT: OFF", 68)
+local predButton, predStroke = makeOption(PREDICTION and "PRED: ON" or "PRED: OFF", 66)
+local wallButton, wallStroke = makeOption(WALL_CHECK_AIM and "WALL: ON" or "WALL: OFF", 68)
+local fovToggleBtn, fovBtnStroke = makeOption(SHOW_FOV and "FOV: ON" or "FOV: OFF", 62)
+local drinkBtn, drinkStroke = makeOption(AUTO_DRINK_ENABLED and "DRINK: ON" or "DRINK: OFF", 72)
+local clearProtBtn, clrStroke = makeOption("CLR PROT", 72)
+
+local fovRow = Instance.new("Frame"); fovRow.Size = UDim2.new(1, -20, 0, 30); fovRow.Position = UDim2.fromOffset(10, 84); fovRow.BackgroundTransparency = 1; fovRow.Parent = mainFrame
+local fovLabel = Instance.new("TextLabel"); fovLabel.Size = UDim2.fromOffset(85, 30); fovLabel.BackgroundTransparency = 1; fovLabel.Text = "FOV: " .. FOV_SIZE; fovLabel.TextColor3 = Color3.fromRGB(255, 255, 255); fovLabel.TextScaled = true; fovLabel.Font = Enum.Font.Gotham; fovLabel.TextXAlignment = Enum.TextXAlignment.Left; fovLabel.Parent = fovRow
+local fovMinus = Instance.new("TextButton"); fovMinus.Size = UDim2.fromOffset(34, 24); fovMinus.Position = UDim2.fromOffset(90, 3); fovMinus.BackgroundColor3 = Color3.fromRGB(40, 40, 40); fovMinus.Text = "-"; fovMinus.TextColor3 = Color3.fromRGB(255, 255, 255); fovMinus.TextScaled = true; fovMinus.Font = Enum.Font.GothamBold; fovMinus.Parent = fovRow; Instance.new("UICorner", fovMinus).CornerRadius = UDim.new(0, 5)
+local fovPlus = Instance.new("TextButton"); fovPlus.Size = UDim2.fromOffset(34, 24); fovPlus.Position = UDim2.fromOffset(129, 3); fovPlus.BackgroundColor3 = Color3.fromRGB(40, 40, 40); fovPlus.Text = "+"; fovPlus.TextColor3 = Color3.fromRGB(255, 255, 255); fovPlus.TextScaled = true; fovPlus.Font = Enum.Font.GothamBold; fovPlus.Parent = fovRow; Instance.new("UICorner", fovPlus).CornerRadius = UDim.new(0, 5)
+local drinkTimeLabel = Instance.new("TextLabel"); drinkTimeLabel.Size = UDim2.fromOffset(118, 24); drinkTimeLabel.Position = UDim2.fromOffset(174, 3); drinkTimeLabel.BackgroundTransparency = 1; drinkTimeLabel.Text = string.format("DRINK: %.1fs", DRINK_HOLD_TIME); drinkTimeLabel.TextColor3 = Color3.fromRGB(120, 235, 180); drinkTimeLabel.TextScaled = true; drinkTimeLabel.Font = Enum.Font.GothamBold; drinkTimeLabel.TextXAlignment = Enum.TextXAlignment.Left; drinkTimeLabel.Parent = fovRow
+local drinkMinus = Instance.new("TextButton"); drinkMinus.Size = UDim2.fromOffset(30, 24); drinkMinus.Position = UDim2.fromOffset(296, 3); drinkMinus.BackgroundColor3 = Color3.fromRGB(40, 40, 40); drinkMinus.Text = "-"; drinkMinus.TextColor3 = Color3.fromRGB(255, 255, 255); drinkMinus.TextScaled = true; drinkMinus.Font = Enum.Font.GothamBold; drinkMinus.Parent = fovRow; Instance.new("UICorner", drinkMinus).CornerRadius = UDim.new(0, 5)
+local drinkPlus = Instance.new("TextButton"); drinkPlus.Size = UDim2.fromOffset(30, 24); drinkPlus.Position = UDim2.fromOffset(330, 3); drinkPlus.BackgroundColor3 = Color3.fromRGB(40, 40, 40); drinkPlus.Text = "+"; drinkPlus.TextColor3 = Color3.fromRGB(255, 255, 255); drinkPlus.TextScaled = true; drinkPlus.Font = Enum.Font.GothamBold; drinkPlus.Parent = fovRow; Instance.new("UICorner", drinkPlus).CornerRadius = UDim.new(0, 5)
+local protHeader = Instance.new("TextLabel"); protHeader.Size = UDim2.fromOffset(215, 24); protHeader.Position = UDim2.new(1, -215, 0, 3); protHeader.BackgroundTransparency = 1; protHeader.Text = "RPG RMB FOV | أسلحة طلقة"; protHeader.TextColor3 = Color3.fromRGB(160, 210, 255); protHeader.TextScaled = true; protHeader.Font = Enum.Font.GothamBold; protHeader.TextXAlignment = Enum.TextXAlignment.Right; protHeader.Parent = fovRow
+
+local mainScroll = Instance.new("ScrollingFrame"); mainScroll.Size = UDim2.new(1, -20, 0, 122); mainScroll.Position = UDim2.fromOffset(10, 120); mainScroll.BackgroundColor3 = Color3.fromRGB(16, 16, 16); mainScroll.BackgroundTransparency = 0.25; mainScroll.ScrollBarThickness = 6; mainScroll.Parent = mainFrame
+Instance.new("UICorner", mainScroll).CornerRadius = UDim.new(0, 8)
+local mainScrollLayout = Instance.new("UIListLayout"); mainScrollLayout.Padding = UDim.new(0, 6); mainScrollLayout.SortOrder = Enum.SortOrder.LayoutOrder; mainScrollLayout.Parent = mainScroll
+local mainScrollPad = Instance.new("UIPadding"); mainScrollPad.PaddingTop = UDim.new(0, 6); mainScrollPad.PaddingBottom = UDim.new(0, 8); mainScrollPad.PaddingLeft = UDim.new(0, 6); mainScrollPad.PaddingRight = UDim.new(0, 6); mainScrollPad.Parent = mainScroll
+
+local spinSearchSection = Instance.new("Frame"); spinSearchSection.LayoutOrder = 0; spinSearchSection.Size = UDim2.new(1, 0, 0, 74); spinSearchSection.BackgroundColor3 = Color3.fromRGB(22, 22, 22); spinSearchSection.Parent = mainScroll; Instance.new("UICorner", spinSearchSection).CornerRadius = UDim.new(0, 6)
+local searchBox = Instance.new("TextBox"); searchBox.Size = UDim2.new(1, -150, 0, 26); searchBox.Position = UDim2.fromOffset(6, 6); searchBox.BackgroundColor3 = Color3.fromRGB(35, 35, 35); searchBox.TextColor3 = Color3.fromRGB(255, 255, 255); searchBox.PlaceholderText = "اكتب أول حرفين للسبّين/الفلنق..."; searchBox.TextScaled = true; searchBox.Font = Enum.Font.GothamBold; searchBox.ClearTextOnFocus = false; searchBox.Parent = spinSearchSection; Instance.new("UICorner", searchBox).CornerRadius = UDim.new(0, 5)
+local spinTargetBtn = Instance.new("TextButton"); spinTargetBtn.Size = UDim2.fromOffset(136, 26); spinTargetBtn.Position = UDim2.new(1, -142, 0, 6); spinTargetBtn.BackgroundColor3 = Color3.fromRGB(160, 35, 35); spinTargetBtn.TextColor3 = Color3.fromRGB(255, 255, 255); spinTargetBtn.Text = "فلنق المحدد"; spinTargetBtn.TextScaled = true; spinTargetBtn.Font = Enum.Font.GothamBold; spinTargetBtn.Parent = spinSearchSection; Instance.new("UICorner", spinTargetBtn).CornerRadius = UDim.new(0, 5)
+local selectedAvatar = Instance.new("ImageLabel"); selectedAvatar.Size = UDim2.fromOffset(30, 30); selectedAvatar.Position = UDim2.fromOffset(6, 38); selectedAvatar.BackgroundColor3 = Color3.fromRGB(40, 40, 40); selectedAvatar.Parent = spinSearchSection; Instance.new("UICorner", selectedAvatar).CornerRadius = UDim.new(1, 0)
+local selectedNameLbl = Instance.new("TextLabel"); selectedNameLbl.Size = UDim2.new(1, -46, 0, 30); selectedNameLbl.Position = UDim2.fromOffset(42, 38); selectedNameLbl.BackgroundTransparency = 1; selectedNameLbl.Text = "لم يتم اختيار لاعب للسبّين"; selectedNameLbl.TextColor3 = Color3.fromRGB(255, 220, 100); selectedNameLbl.TextScaled = true; selectedNameLbl.Font = Enum.Font.GothamBold; selectedNameLbl.TextXAlignment = Enum.TextXAlignment.Left; selectedNameLbl.Parent = spinSearchSection
+
+local searchResultsFrame = Instance.new("Frame"); searchResultsFrame.LayoutOrder = 1; searchResultsFrame.Size = UDim2.new(1, 0, 0, 0); searchResultsFrame.Visible = false; searchResultsFrame.BackgroundTransparency = 1; searchResultsFrame.Parent = mainScroll
+local searchResultsLayout = Instance.new("UIListLayout"); searchResultsLayout.Padding = UDim.new(0, 4); searchResultsLayout.Parent = searchResultsFrame
+
+local protSection = Instance.new("Frame"); protSection.LayoutOrder = 2; protSection.Size = UDim2.new(1, 0, 0, 96); protSection.BackgroundTransparency = 1; protSection.Parent = mainScroll
+local protLayout = Instance.new("UIListLayout"); protLayout.Padding = UDim.new(0, 4); protLayout.SortOrder = Enum.SortOrder.Name; protLayout.Parent = protSection
+
+local extrasHeader = Instance.new("TextLabel"); extrasHeader.LayoutOrder = 3; extrasHeader.Size = UDim2.new(1, 0, 0, 22); extrasHeader.BackgroundTransparency = 1; extrasHeader.Text = "المزايا (سبين سريع / حماية / أسلحة ولوت اللاعب)"; extrasHeader.TextColor3 = Color3.fromRGB(255, 220, 100); extrasHeader.TextScaled = true; extrasHeader.Font = Enum.Font.GothamBold; extrasHeader.TextXAlignment = Enum.TextXAlignment.Left; extrasHeader.Parent = mainScroll
+
+local extrasGrid = Instance.new("Frame"); extrasGrid.LayoutOrder = 4; extrasGrid.Size = UDim2.new(1, 0, 0, 185); extrasGrid.BackgroundTransparency = 1; extrasGrid.Parent = mainScroll
+local gridLayout = Instance.new("UIGridLayout"); gridLayout.CellSize = UDim2.fromOffset(136, 30); gridLayout.CellPadding = UDim2.fromOffset(6, 6); gridLayout.Parent = extrasGrid
+
+local extraStrokes, extraButtons = {}, {}
+local function addExtraToggle(key, getter, setter)
+	local btn = Instance.new("TextButton"); btn.Name = key; btn.BackgroundColor3 = Color3.fromRGB(28, 28, 28); btn.Text = ""; btn.TextColor3 = Color3.fromRGB(255, 255, 255); btn.TextScaled = true; btn.Font = Enum.Font.GothamBold; btn.Parent = extrasGrid; Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 6)
+	local st = Instance.new("UIStroke", btn); st.Thickness = 1; st.Transparency = 0.35; table.insert(extraStrokes, st)
+	local function refreshText() btn.Text = getter() end; refreshText(); extraButtons[key] = refreshText
+	trackConn(btn.MouseButton1Click:Connect(function() setter(); refreshText() end))
+end
+
+local function refreshMainScrollCanvas()
+	task.defer(function()
+		searchResultsFrame.Size = searchResultsFrame.Visible and UDim2.new(1, 0, 0, math.max(0, searchResultsLayout.AbsoluteContentSize.Y + 4)) or UDim2.new(1, 0, 0, 0)
+		if protSection.Parent then protSection.Size = UDim2.new(1, 0, 0, math.max(28, protLayout.AbsoluteContentSize.Y + 4)) end
+		if extrasGrid.Parent then extrasGrid.Size = UDim2.new(1, 0, 0, math.max(60, gridLayout.AbsoluteContentSize.Y + 4)) end
+		if mainScroll.Parent then mainScroll.CanvasSize = UDim2.fromOffset(0, mainScrollLayout.AbsoluteContentSize.Y + 18) end
+	end)
+end
+
+local function setSpinTarget(plr)
+	selectedSpinTarget = plr
+	if plr then
+		selectedNameLbl.Text = plr.DisplayName .. " [" .. select(1, getPlayerWeaponsSummary(plr)) .. "]"
+		task.spawn(function() local url = getAvatarUrl(plr); if selectedSpinTarget == plr and url ~= "" then selectedAvatar.Image = url end end)
+	else
+		selectedNameLbl.Text = "لم يتم اختيار لاعب للسبّين"; selectedAvatar.Image = ""
+	end
+end
+
+local function rebuildSearchSuggestions()
+	for _, child in ipairs(searchResultsFrame:GetChildren()) do if child:IsA("Frame") then child:Destroy() end end
+	local q = (searchBox.Text or ""):lower():gsub("^%s+", ""):gsub("%s+$", "")
+	if #q < 2 then searchResultsFrame.Visible = false; refreshMainScrollCanvas(); return end
+	local matches = {}
+	for _, plr in ipairs(Players:GetPlayers()) do
+		if plr ~= localPlayer then
+			local u, d = plr.Name:lower(), plr.DisplayName:lower()
+			if u:sub(1, #q) == q or d:sub(1, #q) == q or u:find(q, 1, true) or d:find(q, 1, true) then table.insert(matches, plr) end
+		end
+	end
+	if #matches == 0 then searchResultsFrame.Visible = false; refreshMainScrollCanvas(); return end
+	local firstMatch = matches[1]
+	if selectedSpinTarget ~= firstMatch then setSpinTarget(firstMatch) end
+	searchResultsFrame.Visible = true
+	for _, plr in ipairs(matches) do
+		local row = Instance.new("Frame"); row.Size = UDim2.new(1, 0, 0, 32); row.BackgroundColor3 = (plr == firstMatch) and Color3.fromRGB(48, 42, 20) or Color3.fromRGB(32, 32, 32); row.Parent = searchResultsFrame; Instance.new("UICorner", row).CornerRadius = UDim.new(0, 6)
+		local av = Instance.new("ImageLabel"); av.Size = UDim2.fromOffset(26, 26); av.Position = UDim2.fromOffset(4, 3); av.BackgroundColor3 = Color3.fromRGB(50, 50, 50); av.Parent = row; Instance.new("UICorner", av).CornerRadius = UDim.new(1, 0)
+		task.spawn(function() local url = getAvatarUrl(plr); if av and av.Parent and url ~= "" then av.Image = url end end)
+		local pickBtn = Instance.new("TextButton"); pickBtn.Size = UDim2.new(1, -36, 1, 0); pickBtn.Position = UDim2.fromOffset(34, 0); pickBtn.BackgroundTransparency = 1; pickBtn.Text = plr.DisplayName .. " [" .. select(1, getPlayerWeaponsSummary(plr)) .. "]"; pickBtn.TextColor3 = Color3.fromRGB(255, 255, 255); pickBtn.TextScaled = true; pickBtn.Font = Enum.Font.GothamBold; pickBtn.TextXAlignment = Enum.TextXAlignment.Left; pickBtn.Parent = row
+		trackConn(pickBtn.MouseButton1Click:Connect(function() setSpinTarget(plr); searchBox.Text = plr.Name; searchResultsFrame.Visible = false; refreshMainScrollCanvas() end))
+	end
+	refreshMainScrollCanvas()
+end
+trackConn(searchBox:GetPropertyChangedSignal("Text"):Connect(rebuildSearchSuggestions))
+
+local function styleProtButton(btn, isProtected)
+	btn.BackgroundColor3 = isProtected and Color3.fromRGB(0, 110, 220) or Color3.fromRGB(45, 45, 45)
+	btn.Text = isProtected and "محمي" or "حماية"
+end
+
+local function addPlayerToProtList(player)
+	if player == localPlayer or protButtons[player] then return end
+	local row = Instance.new("Frame"); row.Size = UDim2.new(1, 0, 0, 30); row.BackgroundColor3 = Color3.fromRGB(26, 26, 26); row.Parent = protSection; Instance.new("UICorner", row).CornerRadius = UDim.new(0, 6)
+	local av = Instance.new("ImageLabel"); av.Size = UDim2.fromOffset(24, 24); av.Position = UDim2.fromOffset(4, 3); av.BackgroundColor3 = Color3.fromRGB(45, 45, 45); av.Parent = row; Instance.new("UICorner", av).CornerRadius = UDim.new(1, 0)
+	task.spawn(function() local url = getAvatarUrl(player); if av and av.Parent and url ~= "" then av.Image = url end end)
+	local nameLbl = Instance.new("TextLabel"); nameLbl.Size = UDim2.new(1, -124, 1, 0); nameLbl.Position = UDim2.fromOffset(34, 0); nameLbl.BackgroundTransparency = 1; nameLbl.Text = player.DisplayName; nameLbl.TextColor3 = Color3.fromRGB(255, 255, 255); nameLbl.TextScaled = true; nameLbl.Font = Enum.Font.Gotham; nameLbl.TextXAlignment = Enum.TextXAlignment.Left; nameLbl.Parent = row
+	local toggleBtn = Instance.new("TextButton"); toggleBtn.Size = UDim2.fromOffset(80, 22); toggleBtn.Position = UDim2.new(1, -86, 0.5, -11); toggleBtn.TextScaled = true; toggleBtn.Font = Enum.Font.GothamBold; toggleBtn.TextColor3 = Color3.fromRGB(255, 255, 255); toggleBtn.Parent = row; Instance.new("UICorner", toggleBtn).CornerRadius = UDim.new(0, 5)
+	styleProtButton(toggleBtn, protectedPlayers[player] == true)
+	trackConn(toggleBtn.MouseButton1Click:Connect(function() protectedPlayers[player] = not protectedPlayers[player]; styleProtButton(toggleBtn, protectedPlayers[player]) end))
+	protButtons[player] = { row = row, button = toggleBtn }; refreshMainScrollCanvas()
+end
+
+local function removePlayerFromProtList(player)
+	protectedPlayers[player] = nil
+	if selectedSpinTarget == player then setSpinTarget(nil) end
+	local entry = protButtons[player]
+	if entry then entry.row:Destroy(); protButtons[player] = nil; refreshMainScrollCanvas() end
+end
+
+local function flingPlayer(targetPlr)
+	if isFlingingNow or not targetPlr or targetPlr == localPlayer or protectedPlayers[targetPlr] then return end
+	local myRoot = localPlayer.Character and localPlayer.Character:FindFirstChild("HumanoidRootPart")
+	local tRoot = targetPlr.Character and targetPlr.Character:FindFirstChild("HumanoidRootPart")
+	if not myRoot or not tRoot then return end
+	isFlingingNow = true
+	local oldCF, oldVel, oldRot, startT = myRoot.CFrame, myRoot.AssemblyLinearVelocity, myRoot.AssemblyAngularVelocity, tick()
+	while scriptActive and (tick() - startT) < FLING_DURATION do
+		if not myRoot.Parent or not tRoot.Parent then break end
+		SafeCall(function() myRoot.CFrame = tRoot.CFrame; myRoot.AssemblyLinearVelocity = Vector3.new(FLING_POWER, FLING_POWER * 0.65, FLING_POWER); myRoot.AssemblyAngularVelocity = Vector3.new(FLING_POWER, FLING_POWER, FLING_POWER) end)
+		RunService.Heartbeat:Wait()
+	end
+	SafeCall(function() myRoot.CFrame = oldCF; myRoot.AssemblyLinearVelocity = oldVel; myRoot.AssemblyAngularVelocity = oldRot end)
+	isFlingingNow = false
+end
+trackConn(spinTargetBtn.MouseButton1Click:Connect(function() if selectedSpinTarget then task.spawn(function() flingPlayer(selectedSpinTarget) end) end end))
+
+local function getNearestFlingTarget()
+	local myRoot = localPlayer.Character and localPlayer.Character:FindFirstChild("HumanoidRootPart")
+	if not myRoot then return nil end
+	local best, bestDist = nil, math.huge
+	for _, plr in ipairs(Players:GetPlayers()) do
+		if plr ~= localPlayer and not protectedPlayers[plr] and (not TEAM_CHECK or plr.Team ~= localPlayer.Team) then
+			local r = plr.Character and plr.Character:FindFirstChild("HumanoidRootPart")
+			if r then local d = (r.Position - myRoot.Position).Magnitude; if d < bestDist then bestDist, best = d, plr end end
+		end
+	end
+	return best
+end
+
+addExtraToggle("AF", function() return ANTI_FLING_ENABLED and "أنتي فلنق: ON" or "أنتي فلنق: OFF" end, function() ANTI_FLING_ENABLED = not ANTI_FLING_ENABLED; CFG.ANTI_FLING_ENABLED = ANTI_FLING_ENABLED end)
+addExtraToggle("AA", function() return ANTI_AIM_ENABLED and "سبين سريع: ON" or "سبين سريع: OFF" end, function() ANTI_AIM_ENABLED = not ANTI_AIM_ENABLED; CFG.ANTI_AIM_ENABLED = ANTI_AIM_ENABLED end)
+addExtraToggle("AAJ", function() return ANTI_AIM_JITTER and "سبين: JITTER" or "سبين: FAST SPIN" end, function() ANTI_AIM_JITTER = not ANTI_AIM_JITTER; CFG.ANTI_AIM_JITTER = ANTI_AIM_JITTER end)
+addExtraToggle("NPC", function() return NO_PLAYER_COLLIDE and "منع تصادم: ON" or "منع تصادم: OFF" end, function() NO_PLAYER_COLLIDE = not NO_PLAYER_COLLIDE; CFG.NO_PLAYER_COLLIDE = NO_PLAYER_COLLIDE end)
+addExtraToggle("FLN", function() return "فلنق أقرب لاعب" end, function() task.spawn(function() flingPlayer(getNearestFlingTarget()) end) end)
+addExtraToggle("FLA", function() return "فلنق الكل" end, function() task.spawn(function() for _, plr in ipairs(Players:GetPlayers()) do if not scriptActive then break end; if plr ~= localPlayer and not protectedPlayers[plr] then flingPlayer(plr); task.wait(0.08) end end end) end)
+addExtraToggle("E21", function() return WEAPON_ESP_ENABLED and "أسلحة اللاعب: ON" or "أسلحة اللاعب: OFF" end, function() WEAPON_ESP_ENABLED = not WEAPON_ESP_ENABLED; CFG.WEAPON_ESP_ENABLED = WEAPON_ESP_ENABLED end)
+addExtraToggle("E22", function() return LOOT_ESP_ENABLED and "لوت اللاعب: ON" or "لوت اللاعب: OFF" end, function() LOOT_ESP_ENABLED = not LOOT_ESP_ENABLED; CFG.LOOT_ESP_ENABLED = LOOT_ESP_ENABLED; lootButton.Text = LOOT_ESP_ENABLED and "LOOT: ON" or "LOOT: OFF" end)
+addExtraToggle("E3", function() return PRIO_NEAREST and "الأقرب: ON" or "الأقرب: OFF" end, function() PRIO_NEAREST = not PRIO_NEAREST; CFG.PRIO_NEAREST = PRIO_NEAREST end)
+addExtraToggle("E4", function() return PRIO_LOW_HP and "أقل صحة: ON" or "أقل صحة: OFF" end, function() PRIO_LOW_HP = not PRIO_LOW_HP; CFG.PRIO_LOW_HP = PRIO_LOW_HP end)
+addExtraToggle("E5", function() return PRIO_VISIBLE and "الظاهر: ON" or "الظاهر: OFF" end, function() PRIO_VISIBLE = not PRIO_VISIBLE; CFG.PRIO_VISIBLE = PRIO_VISIBLE end)
+addExtraToggle("E6", function() return "هدف: " .. AIM_PART end, function() AIM_PART = (AIM_PART == "Head") and "HumanoidRootPart" or "Head"; CFG.AIM_PART = AIM_PART end)
+addExtraToggle("E8", function() return IGNORE_DOWNED and "تجاهل طايح: ON" or "تجاهل طايح: OFF" end, function() IGNORE_DOWNED = not IGNORE_DOWNED; CFG.IGNORE_DOWNED = IGNORE_DOWNED end)
+addExtraToggle("E9", function() return TEAM_CHECK and "فحص تيم: ON" or "فحص تيم: OFF" end, function() TEAM_CHECK = not TEAM_CHECK; CFG.TEAM_CHECK = TEAM_CHECK end)
+addExtraToggle("E10", function() return HIDE_PROT_ESP and "إخفاء محمي: ON" or "إخفاء محمي: OFF" end, function() HIDE_PROT_ESP = not HIDE_PROT_ESP; CFG.HIDE_PROT_ESP = HIDE_PROT_ESP end)
+addExtraToggle("E11", function() return ESP_BOX_ENABLED and "إطار ESP: ON" or "إطار ESP: OFF" end, function() ESP_BOX_ENABLED = not ESP_BOX_ENABLED; CFG.ESP_BOX_ENABLED = ESP_BOX_ENABLED end)
+addExtraToggle("E12", function() return ESP_HL_ENABLED and "تظليل ESP: ON" or "تظليل ESP: OFF" end, function() ESP_HL_ENABLED = not ESP_HL_ENABLED; CFG.ESP_HL_ENABLED = ESP_HL_ENABLED end)
+addExtraToggle("E16", function() return CUSTOM_SPEED_ENABLED and "سرعات: ON" or "سرعات: OFF" end, function() CUSTOM_SPEED_ENABLED = not CUSTOM_SPEED_ENABLED; CFG.CUSTOM_SPEED_ENABLED = CUSTOM_SPEED_ENABLED end)
+addExtraToggle("E17", function() return INF_JUMP_ENABLED and "INF JUMP: ON" or "INF JUMP: OFF" end, function() INF_JUMP_ENABLED = not INF_JUMP_ENABLED; CFG.INF_JUMP_ENABLED = INF_JUMP_ENABLED end)
+addExtraToggle("E18", function() return INF_STAM_ENABLED and "INF STAM: ON" or "INF STAM: OFF" end, function() INF_STAM_ENABLED = not INF_STAM_ENABLED; CFG.INF_STAM_ENABLED = INF_STAM_ENABLED end)
+addExtraToggle("E19", function() return NOCLIP_ENABLED and "NOCLIP: ON" or "NOCLIP: OFF" end, function() NOCLIP_ENABLED = not NOCLIP_ENABLED; CFG.NOCLIP_ENABLED = NOCLIP_ENABLED end)
+refreshMainScrollCanvas()
+
+local aimbotSwitchBtn = Instance.new("TextButton"); aimbotSwitchBtn.Size = UDim2.fromOffset(118, 28); aimbotSwitchBtn.Position = UDim2.new(1, -133, 0.65, -34); aimbotSwitchBtn.BackgroundColor3 = AIMBOT_ENABLED and Color3.fromRGB(20, 110, 65) or Color3.fromRGB(115, 25, 25); aimbotSwitchBtn.Text = AIMBOT_ENABLED and "إيمبوت: ON" or "إيمبوت: OFF"; aimbotSwitchBtn.TextColor3 = Color3.fromRGB(255, 255, 255); aimbotSwitchBtn.TextScaled = true; aimbotSwitchBtn.Font = Enum.Font.GothamBold; aimbotSwitchBtn.Active = true; aimbotSwitchBtn.ZIndex = 122; aimbotSwitchBtn.Parent = screenGui; Instance.new("UICorner", aimbotSwitchBtn).CornerRadius = UDim.new(0, 8)
+local aimbotSwitchStroke = Instance.new("UIStroke", aimbotSwitchBtn); aimbotSwitchStroke.Thickness = 1.4
+local aimbotOffLabel = Instance.new("TextLabel"); aimbotOffLabel.Size = UDim2.fromOffset(118, 20); aimbotOffLabel.Position = UDim2.new(1, -133, 0.65, -56); aimbotOffLabel.BackgroundTransparency = 1; aimbotOffLabel.Text = "ايمبوت اوف"; aimbotOffLabel.TextColor3 = Color3.fromRGB(255, 90, 90); aimbotOffLabel.TextStrokeTransparency = 0.25; aimbotOffLabel.TextScaled = true; aimbotOffLabel.Font = Enum.Font.GothamBold; aimbotOffLabel.Visible = not AIMBOT_ENABLED; aimbotOffLabel.ZIndex = 123; aimbotOffLabel.Parent = screenGui
+local aimToggleBtn = Instance.new("TextButton"); aimToggleBtn.Size = UDim2.fromOffset(112, 40); aimToggleBtn.Position = UDim2.new(1, -130, 0.65, 0); aimToggleBtn.BackgroundColor3 = Color3.fromRGB(70, 25, 25); aimToggleBtn.Text = "AIM: OFF"; aimToggleBtn.TextColor3 = Color3.fromRGB(255, 255, 255); aimToggleBtn.TextScaled = true; aimToggleBtn.Font = Enum.Font.GothamBold; aimToggleBtn.Active = true; aimToggleBtn.ZIndex = 120; aimToggleBtn.Parent = screenGui; Instance.new("UICorner", aimToggleBtn).CornerRadius = UDim.new(0, 10)
+local aimStroke = Instance.new("UIStroke", aimToggleBtn); aimStroke.Thickness = 1.5
+local openButton = Instance.new("TextButton"); openButton.Size = UDim2.fromOffset(74, 38); openButton.Position = UDim2.new(0.5, -37, 0.82, 0); openButton.BackgroundColor3 = Color3.fromRGB(0, 0, 0); openButton.BackgroundTransparency = 0.08; openButton.Text = "BHR"; openButton.TextColor3 = Color3.fromRGB(255, 255, 255); openButton.TextScaled = true; openButton.Font = Enum.Font.GothamBold; openButton.Visible = false; openButton.Active = true; openButton.ZIndex = 200; openButton.Parent = screenGui; Instance.new("UICorner", openButton).CornerRadius = UDim.new(0, 8)
+local openStroke = Instance.new("UIStroke", openButton); openStroke.Thickness = 1.8
+
+local function attachRainbowStroke(guiObj, thickness)
+	if not guiObj then return nil end
+	local st = guiObj:FindFirstChildOfClass("UIStroke") or Instance.new("UIStroke", guiObj)
+	st.Thickness = thickness or 1.2; st.Transparency = 0.25; return st
+end
+local extraUiStrokes = { attachRainbowStroke(searchBox, 1.2), attachRainbowStroke(spinTargetBtn, 1.2), attachRainbowStroke(vipToggleBtn, 1.1), attachRainbowStroke(dragToggleBtn, 1.1), attachRainbowStroke(closeButton, 1.1), attachRainbowStroke(vipClose, 1.1) }
+
+local function resetMotionTracking(part) lastTargetPos = part and part.Position or nil; smoothedVel = Vector3.zero; prevSmoothedVel = Vector3.zero; targetAccel = Vector3.zero end
+
+local function syncAimbotVisuals()
+	aimbotSwitchBtn.Text = AIMBOT_ENABLED and "إيمبوت: ON" or "إيمبوت: OFF"
+	aimbotSwitchBtn.BackgroundColor3 = AIMBOT_ENABLED and Color3.fromRGB(20, 110, 65) or Color3.fromRGB(115, 25, 25)
+	aimbotSwitchStroke.Color = AIMBOT_ENABLED and Color3.fromRGB(0, 255, 120) or Color3.fromRGB(255, 80, 80)
+	aimbotOffLabel.Visible = not AIMBOT_ENABLED
+	if not AIMBOT_ENABLED then
+		AIM_LOCK_ENABLED = false; lockedTarget = nil; resetMotionTracking(nil)
+		aimToggleBtn.Text = "AIM: OFF"; aimToggleBtn.BackgroundColor3 = Color3.fromRGB(55, 25, 25); aimStroke.Color = Color3.fromRGB(255, 80, 80)
+		status.Text = "ايمبوت اوف"; status.TextColor3 = Color3.fromRGB(255, 90, 90)
+	end
+end
+
+local function setAimbotEnabled(state) AIMBOT_ENABLED = state == true; CFG.AIMBOT_ENABLED = AIMBOT_ENABLED; syncAimbotVisuals() end
+local function setAimLock(state)
+	if state and not AIMBOT_ENABLED then return end
+	AIM_LOCK_ENABLED = state
+	aimToggleBtn.Text = AIM_LOCK_ENABLED and "AIM: ON" or "AIM: OFF"
+	aimToggleBtn.BackgroundColor3 = AIM_LOCK_ENABLED and Color3.fromRGB(20, 120, 60) or Color3.fromRGB(70, 25, 25)
+	aimStroke.Color = AIM_LOCK_ENABLED and Color3.fromRGB(0, 255, 120) or Color3.fromRGB(255, 80, 80)
+	if not state then lockedTarget = nil; resetMotionTracking(nil) end
+end
+local function setUIVisible(visible) mainFrame.Visible = visible; openButton.Visible = not visible end
+
+local function attachDrag(guiObj, onTap, dragHandle)
+	local handle = dragHandle or guiObj
+	local activeInput, startPos, startGuiPos, moved = nil, nil, nil, false
+	handle.Active = true
+	trackConn(handle.InputBegan:Connect(function(input)
+		if activeInput then return end
+		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+			activeInput = input; startPos = Vector2.new(input.Position.X, input.Position.Y); startGuiPos = guiObj.Position; moved = false
+		end
+	end))
+	trackConn(UserInputService.InputChanged:Connect(function(input)
+		if not activeInput then return end
+		if input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch then
+			if input == activeInput or input.UserInputType == Enum.UserInputType.MouseMovement then
+				local delta = Vector2.new(input.Position.X, input.Position.Y) - startPos
+				if delta.Magnitude > 6 then moved = true end
+				if DRAG_ENABLED then guiObj.Position = UDim2.new(startGuiPos.X.Scale, startGuiPos.X.Offset + delta.X, startGuiPos.Y.Scale, startGuiPos.Y.Offset + delta.Y) end
+			end
+		end
+	end))
+	trackConn(UserInputService.InputEnded:Connect(function(input) if input == activeInput then local wasTap = not moved; activeInput = nil; if wasTap and onTap then onTap() end end end))
+end
+attachDrag(mainFrame, nil, dragHeader)
+attachDrag(aimbotSwitchBtn, function() setAimbotEnabled(not AIMBOT_ENABLED) end)
+attachDrag(aimToggleBtn, function() setAimLock(not AIM_LOCK_ENABLED) end)
+attachDrag(openButton, function() setUIVisible(true) end)
+
+-- ===== ESP (اسم مختصر فقط + كل الأسلحة + تكبير تلقائي) =====
+local espGui = Instance.new("ScreenGui"); espGui.Name = "BHR_ESP_GUI"; espGui.ResetOnSpawn = false; espGui.IgnoreGuiInset = true; espGui.DisplayOrder = 10; espGui.Parent = guiParent
+local espFolder = Instance.new("Folder", espGui); espFolder.Name = "BHR_ESP"
+
+local function createESP()
+	local box = Instance.new("Frame"); box.BackgroundTransparency = 1; box.Visible = false; box.Parent = espFolder
+	local boxStroke = Instance.new("UIStroke", box); boxStroke.Thickness = 1.0; boxStroke.Transparency = 0.25
+	local tagGui = Instance.new("BillboardGui"); tagGui.AlwaysOnTop = true; tagGui.MaxDistance = ESP_MAX_DIST; tagGui.Size = UDim2.fromOffset(180, 24); tagGui.StudsOffset = Vector3.new(0, 2.3, 0); tagGui.Enabled = false; tagGui.Parent = espFolder
+	local tagLabel = Instance.new("TextLabel", tagGui); tagLabel.Size = UDim2.fromScale(1, 1); tagLabel.BackgroundColor3 = Color3.fromRGB(0, 0, 0); tagLabel.BackgroundTransparency = 0.55; tagLabel.TextStrokeTransparency = 0.35; tagLabel.TextSize = 11; tagLabel.TextWrapped = true; tagLabel.TextTruncate = Enum.TextTruncate.None; tagLabel.Font = Enum.Font.GothamBold; Instance.new("UICorner", tagLabel).CornerRadius = UDim.new(0, 4)
+	local pad = Instance.new("UIPadding", tagLabel); pad.PaddingLeft = UDim.new(0, 4); pad.PaddingRight = UDim.new(0, 4); pad.PaddingTop = UDim.new(0, 2); pad.PaddingBottom = UDim.new(0, 2)
+	local highlight = Instance.new("Highlight"); highlight.FillTransparency = 0.88; highlight.OutlineTransparency = 0.2; highlight.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop; highlight.Enabled = false
+	return { box = box, boxStroke = boxStroke, tagGui = tagGui, tagLabel = tagLabel, highlight = highlight }
+end
+local function clearESPVisuals(esp) esp.box.Visible = false; esp.tagGui.Enabled = false; esp.tagGui.Adornee = nil; esp.highlight.Enabled = false; esp.highlight.Adornee = nil; esp.highlight.Parent = nil end
+
+for _, player in ipairs(Players:GetPlayers()) do if player ~= localPlayer then espList[player] = createESP(); addPlayerToProtList(player) end end
+trackConn(Players.PlayerAdded:Connect(function(player) if player ~= localPlayer then espList[player] = createESP(); addPlayerToProtList(player) end end))
+trackConn(Players.PlayerRemoving:Connect(function(player) local esp = espList[player]; if esp then clearESPVisuals(esp); esp.box:Destroy(); esp.tagGui:Destroy(); esp.highlight:Destroy(); espList[player] = nil end; removePlayerFromProtList(player) end))
+
+-- ===== Tool & Movement =====
+local function clearToolConns() for _, c in ipairs(trackedToolConns) do SafeCall(function() c:Disconnect() end) end; table.clear(trackedToolConns); toolFiring = false end
+local function getEquippedTool()
+	local char = localPlayer.Character
+	if not char then return nil end
+	for _, item in ipairs(char:GetChildren()) do
+		if item:IsA("Tool") and not isIgnoredNonWeaponTool(item.Name) then return item end
+	end
+	return nil
+end
+local function bindEquippedTool()
+	clearToolConns(); local tool = getEquippedTool(); if not tool then return end
+	table.insert(trackedToolConns, tool.Activated:Connect(function() if not inCar and not isDrinkingNow then toolFiring = true; fireSnap = true; task.delay(TOOL_FIRE_WINDOW, function() if not isFiring then toolFiring = false end end) end end))
+	table.insert(trackedToolConns, tool.Deactivated:Connect(function() toolFiring = false end))
+end
+trackConn(localPlayer.CharacterAdded:Connect(function(char) clearToolConns(); table.clear(noclipParts); table.insert(trackedToolConns, char.ChildAdded:Connect(function(c) if c:IsA("Tool") then bindEquippedTool() end end)); table.insert(trackedToolConns, char.ChildRemoved:Connect(function(c) if c:IsA("Tool") then bindEquippedTool() end end)); bindEquippedTool() end))
+if localPlayer.Character then local char = localPlayer.Character; table.insert(trackedToolConns, char.ChildAdded:Connect(function(c) if c:IsA("Tool") then bindEquippedTool() end end)); table.insert(trackedToolConns, char.ChildRemoved:Connect(function(c) if c:IsA("Tool") then bindEquippedTool() end end)); bindEquippedTool() end
+
+trackConn(UserInputService.JumpRequest:Connect(function() if not scriptActive or not INF_JUMP_ENABLED then return end; local hum = localPlayer.Character and localPlayer.Character:FindFirstChildOfClass("Humanoid"); if hum and hum.Health > 0 then SafeCall(function() hum:ChangeState(Enum.HumanoidStateType.Jumping) end) end end))
+local function applyInfStam() if not INF_STAM_ENABLED then return end; SafeCall(function() local char = localPlayer.Character; for _, container in ipairs({ localPlayer, char }) do if container then for _, obj in ipairs(container:GetDescendants()) do if obj:IsA("NumberValue") or obj:IsA("IntValue") then local n = obj.Name:lower(); if n:find("stamina", 1, true) or n:find("energy", 1, true) then obj.Value = 100 end end end end end end) end
+local function updateNoclip(char) if not char then return end; if NOCLIP_ENABLED then for _, p in ipairs(char:GetDescendants()) do if p:IsA("BasePart") then if noclipParts[p] == nil then noclipParts[p] = p.CanCollide end; p.CanCollide = false end end elseif next(noclipParts) ~= nil then for p, prev in pairs(noclipParts) do if p and p.Parent then SafeCall(function() p.CanCollide = prev end) end end; table.clear(noclipParts) end end
+
+trackConn(RunService.Stepped:Connect(function()
+	if not scriptActive or isFlingingNow then return end
+	if NO_PLAYER_COLLIDE or ANTI_FLING_ENABLED then for _, plr in ipairs(Players:GetPlayers()) do if plr ~= localPlayer and plr.Character then for _, p in ipairs(plr.Character:GetChildren()) do if p:IsA("BasePart") then p.CanCollide = false end end end end end
+	if ANTI_FLING_ENABLED then local root = localPlayer.Character and localPlayer.Character:FindFirstChild("HumanoidRootPart"); if root then local v = root.AssemblyLinearVelocity; if v.Magnitude > 95 then root.AssemblyLinearVelocity = v.Unit * 20 end; if root.AssemblyAngularVelocity.Magnitude > 18 then root.AssemblyAngularVelocity = Vector3.zero end end end
+end))
+
+-- ===== Aim Helpers (RPG: أقرب لاعب داخل الدائرة عند RMB | GUN: عند الإطلاق) =====
+local function getPingSeconds() local pingMs = SafeCall(function() return Stats.Network.ServerStatsItem["Data Ping"]:GetValue() end); if type(pingMs) == "number" and pingMs > 0 then return math.clamp(pingMs / 1000, 0.01, 0.14) end; return 0.035 end
+local function isHoldingRPG() local tool = getEquippedTool(); if not tool then return false end; local n = getToolDisplayName(tool):lower(); return n:find("rpg", 1, true) or n:find("rocket", 1, true) or n:find("launcher", 1, true) end
+local function isCharacterDowned(char, hum) if not char or not hum then return true end; if hum.Health <= 0 then return true end; if char:FindFirstChildOfClass("ForceField") then return true end; if IGNORE_DOWNED then if hum.PlatformStand then return true end; local attr = char:GetAttribute("Downed") or char:GetAttribute("Knocked") or char:GetAttribute("Ragdoll"); if attr == true then return true end end; return false end
+local function hasLineOfSight(targetPart, cam) if not WALL_CHECK_AIM then return true end; if not cam or not targetPart then return false end; local params = RaycastParams.new(); params.FilterType = Enum.RaycastFilterType.Exclude; params.FilterDescendantsInstances = { localPlayer.Character, targetPart.Parent }; return Workspace:Raycast(cam.CFrame.Position, targetPart.Position - cam.CFrame.Position, params) == nil end
+local function getTargetPart(char, rpgActive) if not char then return nil end; if rpgActive then return char:FindFirstChild("HumanoidRootPart") or char:FindFirstChild("LowerTorso") or char:FindFirstChild("Head") end; if AIM_PART == "Head" then return char:FindFirstChild("Head") or char:FindFirstChild("HumanoidRootPart") end; return char:FindFirstChild("HumanoidRootPart") or char:FindFirstChild("Head") end
+local function isTargetValid(part, cam, rpgActive) if not part or not part.Parent then return false end; local plr = Players:GetPlayerFromCharacter(part.Parent); if not plr or plr == localPlayer or protectedPlayers[plr] then return false end; if TEAM_CHECK and plr.Team == localPlayer.Team then return false end; local hum = part.Parent:FindFirstChildOfClass("Humanoid"); if isCharacterDowned(part.Parent, hum) then return false end; if (part.Position - cam.CFrame.Position).Magnitude > AIM_RANGE then return false end; return hasLineOfSight(part, cam) end
+
+local function getBestTarget(cam, rpgActive)
+	if not cam then return nil end
+	local center = cam.ViewportSize * 0.5
+	local maxFov = FOV_SIZE * 0.5
+	local bestPart = nil
+	local bestDist2D = math.huge
+
+	for _, plr in ipairs(Players:GetPlayers()) do
+		if plr ~= localPlayer and not protectedPlayers[plr] and (not TEAM_CHECK or plr.Team ~= localPlayer.Team) then
+			local char = plr.Character; local hum = char and char:FindFirstChildOfClass("Humanoid"); local part = getTargetPart(char, rpgActive)
+			if part and hum and not isCharacterDowned(char, hum) and (part.Position - cam.CFrame.Position).Magnitude <= AIM_RANGE then
+				local visible = hasLineOfSight(part, cam)
+				if visible or not WALL_CHECK_AIM then
+					local pos, onScreen = cam:WorldToViewportPoint(part.Position)
+					if onScreen and pos.Z > 0 then
+						local dist2D = (Vector2.new(pos.X, pos.Y) - center).Magnitude
+						if dist2D <= maxFov and dist2D < bestDist2D then
+							bestDist2D = dist2D
+							bestPart = part
+						end
+					end
+				end
+			end
+		end
+	end
+	return bestPart
+end
+
+local function updateMotionTrack(part, dt)
+	local char = part.Parent; local hum = char and char:FindFirstChildOfClass("Humanoid"); local root = char and char:FindFirstChild("HumanoidRootPart")
+	local currentPos = part.Position
+	local physVel = SafeCall(function() return (root or part).AssemblyLinearVelocity end) or Vector3.zero
+	if lastTargetPos and dt and dt > 0.001 and dt < 0.25 then
+		local frameVel = (currentPos - lastTargetPos) / dt
+		if frameVel.Magnitude < 120 then physVel = physVel:Lerp(frameVel, 0.72) end
+	end
+	lastTargetPos = currentPos
+	local moveVel = physVel
+	if hum and hum.MoveDirection.Magnitude > 0.05 then
+		local spd = math.max(physVel.Magnitude, hum.WalkSpeed)
+		moveVel = physVel:Lerp(Vector3.new(hum.MoveDirection.X * spd, physVel.Y, hum.MoveDirection.Z * spd), 0.78)
+	end
+	prevSmoothedVel = smoothedVel; smoothedVel = smoothedVel:Lerp(moveVel, 0.8)
+	if dt and dt > 0.001 and dt < 0.25 then
+		local rawAccel = (smoothedVel - prevSmoothedVel) / dt
+		targetAccel = rawAccel.Magnitude < 240 and targetAccel:Lerp(rawAccel, 0.55) or Vector3.zero
+	end
+	return currentPos
+end
+
+local function computeRPGAim(part, dt, cam)
+	local currentPos = updateMotionTrack(part, dt)
+	if not PREDICTION then return currentPos, 1.0 end
+	local camPos = cam.CFrame.Position
+	local dist = (camPos - currentPos).Magnitude
+	local pingSec = getPingSeconds()
+	local flightT = (dist / RPG_SPEED) + RPG_BASE_DELAY + (pingSec * 0.5)
+	local leadVel = Vector3.new(smoothedVel.X, smoothedVel.Y * 0.35, smoothedVel.Z)
+	local leadAccel = Vector3.new(targetAccel.X, 0, targetAccel.Z)
+	local lead = (leadVel * flightT) + (leadAccel * (flightT * flightT * RPG_STRAFE_WEIGHT))
+	local maxCap = math.clamp(dist * 0.32, 1.5, 30.0)
+	if lead.Magnitude > maxCap then lead = lead.Unit * maxCap end
+	local predicted = currentPos + lead
+
+	local ignoreChars = {}
+	for _, p in ipairs(Players:GetPlayers()) do if p.Character then table.insert(ignoreChars, p.Character) end end
+	local rp = RaycastParams.new(); rp.FilterType = Enum.RaycastFilterType.Exclude; rp.FilterDescendantsInstances = ignoreChars
+	local groundHit = Workspace:Raycast(Vector3.new(predicted.X, currentPos.Y + 6.0, predicted.Z), Vector3.new(0, -35, 0), rp)
+	local longArc = (dist > 65) and ((dist - 65) * RPG_LONG_ARC) or 0
+	if groundHit and (currentPos.Y - groundHit.Position.Y) <= 16 then
+		return groundHit.Position + Vector3.new(0, 0.25 + longArc, 0), 1.0
+	end
+	return predicted + Vector3.new(0, -1.6 + longArc, 0), 1.0
+end
+
+local function computeBestAim(part, dt, cam, rpgActive)
+	if rpgActive then return computeRPGAim(part, dt, cam) end
+	if AIM_MODE == "V1" then return part.Position, 1.0 end
+	local currentPos = updateMotionTrack(part, dt)
+	if not PREDICTION then return currentPos, 1.0 end
+	local flatVel = Vector3.new(smoothedVel.X, 0, smoothedVel.Z)
+	local dist = (cam.CFrame.Position - currentPos).Magnitude
+	if flatVel.Magnitude < 1.2 then return currentPos, 1.0 end
+	local leadTime = GUN_LEAD_FACTOR + (dist / GUN_BULLET_SPEED) + (getPingSeconds() * 0.25)
+	local lead = flatVel * leadTime
+	local cap = math.clamp(dist * 0.022, 1.0, 2.8)
+	if lead.Magnitude > cap then lead = lead.Unit * cap end
+	return currentPos + lead, 1.0
+end
+
+-- ===== Auto Drink =====
+local function findEnergyDrinkTool()
+	local char, bp = localPlayer.Character, localPlayer:FindFirstChild("Backpack")
+	local function matchTool(c) if not c then return nil end; for _, i in ipairs(c:GetChildren()) do if i:IsA("Tool") then local n = i.Name:lower(); if n:find("energy", 1, true) or n:find("shot", 1, true) or n:find("drink", 1, true) then return i end end end; return nil end
+	return matchTool(char) or matchTool(bp)
+end
+local function drinkEnergyCleanFull()
+	if not scriptActive or not AUTO_DRINK_ENABLED or isDrinkingNow then return false end
+	local char = localPlayer.Character; local hum = char and char:FindFirstChildOfClass("Humanoid")
+	if not char or not hum or hum.Health <= 0 then return false end
+	local drinkTool = findEnergyDrinkTool(); if not drinkTool then return false end
+	isDrinkingNow = true; local prevTool = nil
+	for _, i in ipairs(char:GetChildren()) do if i:IsA("Tool") and i ~= drinkTool then prevTool = i; break end end
+	SafeCall(function() if drinkTool.Parent ~= char then hum:EquipTool(drinkTool); task.wait(0.15) end; if drinkTool.Parent == localPlayer.Character then drinkTool:Activate() end end)
+	local startT = tick()
+	while scriptActive and AUTO_DRINK_ENABLED and (tick() - startT) < DRINK_HOLD_TIME do
+		local c = localPlayer.Character; local h = c and c:FindFirstChildOfClass("Humanoid")
+		if not c or not h or h.Health <= 0 or not drinkTool or not drinkTool.Parent then break end
+		if drinkTool.Parent ~= c then SafeCall(function() h:EquipTool(drinkTool); task.wait(0.05); drinkTool:Activate() end) end
+		task.wait(0.1)
+	end
+	SafeCall(function() local c = localPlayer.Character; local h = c and c:FindFirstChildOfClass("Humanoid"); local bp = localPlayer:FindFirstChild("Backpack"); if prevTool and bp and prevTool.Parent == bp and h and h.Health > 0 then h:EquipTool(prevTool) end end)
+	isDrinkingNow = false; return true
+end
+task.spawn(function() while scriptActive do if AUTO_DRINK_ENABLED then task.wait(SafeCall(drinkEnergyCleanFull) and DRINK_COOLDOWN or DRINK_RETRY_DELAY) else task.wait(0.5) end end end)
+
+-- ===== Rainbow & ESP =====
+local hue = 0
+local optionStrokes = { modeStroke, espStroke, lootStroke, predStroke, wallStroke, fovBtnStroke, drinkStroke, clrStroke }
+
+local function applyRainbowTheme(dt)
+	hue = (hue + dt * 0.45) % 1
+	local color = Color3.fromHSV(hue, 1, 1)
+	local shiftColor = Color3.fromHSV((hue + 0.16) % 1, 1, 1)
+	mainStroke.Color = color; fovStroke.Color = color; openStroke.Color = color; title.TextColor3 = color
+	vipStroke.Color = color; vipTitle.TextColor3 = color; divider.BackgroundColor3 = shiftColor; vipDivider.BackgroundColor3 = shiftColor
+	mainScroll.ScrollBarImageColor3 = color; vipScroll.ScrollBarImageColor3 = color
+	aimStroke.Color = (AIMBOT_ENABLED and AIM_LOCK_ENABLED) and Color3.fromRGB(0, 255, 120) or color
+	for i, s in ipairs(optionStrokes) do s.Color = Color3.fromHSV((hue + i * 0.12) % 1, 1, 1) end
+	for i, s in ipairs(vipStrokes) do s.Color = Color3.fromHSV((hue + i * 0.10) % 1, 1, 1) end
+	for i, s in ipairs(extraStrokes) do s.Color = Color3.fromHSV((hue + i * 0.08) % 1, 1, 1) end
+	for i, s in ipairs(extraUiStrokes) do if s then s.Color = Color3.fromHSV((hue + i * 0.14) % 1, 1, 1) end end
+	return color
+end
+
+local function updateESP(cam, rainbowColor)
+	if not cam then return end
+	if not ESP_ENABLED then for _, esp in pairs(espList) do clearESPVisuals(esp) end; return end
+	local now = tick()
+	local refreshWeapons = (now - lastEspTick) >= 0.2
+	if refreshWeapons then lastEspTick = now end
+	for player, esp in pairs(espList) do
+		local isProt = protectedPlayers[player] == true
+		if HIDE_PROT_ESP and isProt then clearESPVisuals(esp); continue end
+		local char = player.Character; local root = char and (char:FindFirstChild("HumanoidRootPart") or char:FindFirstChild("Head")); local humanoid = char and char:FindFirstChildOfClass("Humanoid")
+		if char and root and humanoid and humanoid.Health > 0 then
+			local color = isProt and Color3.fromRGB(0, 160, 255) or rainbowColor
+			local dist = (root.Position - cam.CFrame.Position).Magnitude
+			if dist <= ESP_MAX_DIST then
+				esp.tagGui.MaxDistance = ESP_MAX_DIST
+				if ESP_HL_ENABLED then esp.highlight.Parent = char; esp.highlight.Enabled = true; esp.highlight.FillColor = isProt and Color3.fromRGB(0, 140, 255) or Color3.fromRGB(255, 220, 0); esp.highlight.OutlineColor = isProt and Color3.fromRGB(140, 220, 255) or Color3.fromRGB(255, 240, 80) else esp.highlight.Enabled = false end
+				esp.tagGui.Adornee = root; esp.tagGui.Enabled = true
+				if refreshWeapons or not esp._cachedText then
+					local headerText = (isProt and "[P] " or "") .. player.DisplayName .. string.format(" (%.0fm)", dist)
+					local fullText = headerText
+					if WEAPON_ESP_ENABLED then
+						local items = getPlayerWeaponsList(player)
+						if #items == 0 then fullText = headerText .. "\nunarmed"
+						else
+							local parts = {}
+							for _, w in ipairs(items) do table.insert(parts, (w.equipped and "[E] " or "") .. w.name) end
+							fullText = headerText .. "\n" .. table.concat(parts, " | ")
+						end
+					end
+					esp._cachedText = fullText
+					local bounds = SafeCall(function() return TextService:GetTextSize(fullText, 11, Enum.Font.GothamBold, Vector2.new(360, 220)) end) or Vector2.new(180, 24)
+					local w = math.clamp(bounds.X + 14, 130, 374)
+					local h = math.clamp(bounds.Y + 8, 22, 130)
+					esp.tagGui.Size = UDim2.fromOffset(w, h)
+					esp.tagGui.StudsOffset = Vector3.new(0, 2.2 + (h * 0.015), 0)
+				end
+				esp.tagLabel.Text = esp._cachedText
+				esp.tagLabel.TextColor3 = color
+				local topPos, topOn = cam:WorldToViewportPoint(root.Position + Vector3.new(0, 1.9, 0))
+				local botPos, botOn = cam:WorldToViewportPoint(root.Position - Vector3.new(0, 2.2, 0))
+				if ESP_BOX_ENABLED and (topOn or botOn) then
+					local bh = math.clamp(math.abs(botPos.Y - topPos.Y), 8, 165)
+					local bw = math.clamp(bh * 0.45, 6, 110)
+					esp.box.Visible = true; esp.box.Size = UDim2.fromOffset(bw, bh); esp.box.Position = UDim2.fromOffset((topPos.X + botPos.X) * 0.5 - bw * 0.5, (topPos.Y + botPos.Y) * 0.5 - bh * 0.5)
+					esp.box.BorderColor3 = color; esp.boxStroke.Color = color
+				else esp.box.Visible = false end
+			else clearESPVisuals(esp) end
+		else clearESPVisuals(esp) end
+	end
+end
+
+-- ===== Main Loop =====
+local function onAimStep(dt)
+	if not scriptActive then return end
+	local rainbowColor = applyRainbowTheme(dt)
+	local cam = Workspace.CurrentCamera; if not cam then return end
+	local char = localPlayer.Character; local hum = char and char:FindFirstChildOfClass("Humanoid"); local root = char and char:FindFirstChild("HumanoidRootPart")
+	local isAlive = hum and hum.Health > 0; inCar = isAlive and hum.Sit == true
+	local equippedWeapon = getEquippedTool()
+	local hasWeapon = (equippedWeapon ~= nil)
+	local isRPG = hasWeapon and isHoldingRPG()
+	local rpgActive = hasWeapon and ((AIM_MODE == "V3") or isRPG)
+
+	if isAlive then updateNoclip(char); if CUSTOM_SPEED_ENABLED then SafeCall(function() hum.WalkSpeed = WALK_SPEED_VAL; hum.UseJumpPower = true; hum.JumpPower = JUMP_POWER_VAL end) end; if INF_STAM_ENABLED then applyInfStam() end else NOCLIP_ENABLED = false; updateNoclip(char) end
+
+	fovFrame.Visible = AIMBOT_ENABLED and SHOW_FOV and hasWeapon
+	fovFrame.Size = UDim2.fromOffset(FOV_SIZE, FOV_SIZE); fovFrame.Position = UDim2.new(0.5, -FOV_SIZE / 2, 0.5, -FOV_SIZE / 2)
+	fovLabel.Text = "FOV: " .. FOV_SIZE; drinkTimeLabel.Text = string.format("DRINK: %.1fs", DRINK_HOLD_TIME)
+	aimbotOffLabel.Visible = not AIMBOT_ENABLED
+	updateESP(cam, rainbowColor)
+
+	local firingNow = hasWeapon and (isFiring or toolFiring or fireSnap)
+	local rpgMouseAim = isRPG and (rmbHeld or l2Held)
+
+	local shouldAim = false
+	if AIMBOT_ENABLED and hasWeapon then
+		if isRPG then
+			shouldAim = rpgMouseAim or AIM_LOCK_ENABLED
+		else
+			shouldAim = firingNow or AIM_LOCK_ENABLED
+		end
+	end
+	local stickHard = rightStickVec.Magnitude > RIGHT_STICK_DEADZONE
+
+	if not AIMBOT_ENABLED then
+		lockedTarget = nil; resetMotionTracking(nil)
+		status.Text = "ايمبوت اوف"; status.TextColor3 = Color3.fromRGB(255, 90, 90)
+	elseif not isAlive then status.Text = "DEAD (ESP ON)"; status.TextColor3 = Color3.fromRGB(255, 140, 60); lockedTarget = nil
+	elseif isFlingingNow then status.Text = "FLINGING!"; status.TextColor3 = Color3.fromRGB(255, 90, 90)
+	elseif inCar then status.Text = "IN CAR"; status.TextColor3 = Color3.fromRGB(255, 200, 0); lockedTarget = nil
+	elseif isDrinkingNow then status.Text = "DRINKING"; status.TextColor3 = Color3.fromRGB(120, 210, 255); lockedTarget = nil
+	else
+		if shouldAim then
+			if stickHard or not isTargetValid(lockedTarget, cam, rpgActive) then lockedTarget = getBestTarget(cam, rpgActive); resetMotionTracking(lockedTarget) end
+			if lockedTarget then
+				local pt = computeBestAim(lockedTarget, dt, cam, rpgActive)
+				cam.CFrame = CFrame.lookAt(cam.CFrame.Position, pt)
+			end
+		else lockedTarget = nil; resetMotionTracking(nil) end
+
+		if ANTI_AIM_ENABLED and root and not hum.Sit and not firingNow then
+			if ANTI_AIM_JITTER then aaAngle = (aaAngle + math.random(95, 265)) % 360 else aaAngle = (aaAngle + dt * ANTI_AIM_SPEED * 18) % 360 end
+			local pitchTilt = math.rad(math.sin(tick() * 35) * 14)
+			SafeCall(function() root.CFrame = CFrame.new(root.Position) * CFrame.Angles(pitchTilt, math.rad(aaAngle), 0); root.AssemblyAngularVelocity = Vector3.new(0, math.rad(ANTI_AIM_SPEED * 18), 0) end)
+		end
+
+		if not hasWeapon then status.Text = MAP_NAME .. " | NO GUN"; status.TextColor3 = Color3.fromRGB(180, 180, 180)
+		else
+			local modeLabel = isRPG and "RPG " or "GUN "
+			status.Text = modeLabel .. (shouldAim and "LOCKED" or (ANTI_AIM_ENABLED and "SPIN" or "READY"))
+			status.TextColor3 = shouldAim and Color3.fromRGB(0, 255, 120) or Color3.fromHSV((hue + 0.35) % 1, 1, 1)
+		end
+	end
+	fireSnap = false
+end
+
+local boundOk = SafeCall(function() RunService:BindToRenderStep("BHR_AimLock", Enum.RenderPriority.Camera.Value + 1, onAimStep) end)
+if not boundOk then env.BHR_AimConn = trackConn(RunService.RenderStepped:Connect(onAimStep)) end
+
+local function isFireInput(input) return input.UserInputType == Enum.UserInputType.MouseButton1 or input.KeyCode == Enum.KeyCode.ButtonR2 end
+trackConn(UserInputService.InputBegan:Connect(function(input, gp)
+	if input.KeyCode == Enum.KeyCode.M then setUIVisible(not mainFrame.Visible); return end
+	if gp then return end
+	if input.UserInputType == Enum.UserInputType.MouseButton2 and not UserInputService:GetFocusedTextBox() then rmbHeld = true; return end
+	if isFireInput(input) and not inCar and not isDrinkingNow and getEquippedTool() ~= nil then isFiring = true; fireSnap = true; return end
+	if input.KeyCode == Enum.KeyCode.ButtonL2 then l2Held = true elseif input.KeyCode == Enum.KeyCode.X or input.KeyCode == Enum.KeyCode.Q then setAimLock(not AIM_LOCK_ENABLED) end
+end))
+trackConn(UserInputService.InputChanged:Connect(function(input)
+	if input.KeyCode == Enum.KeyCode.ButtonL2 then
+		l2Held = input.Position.Z > 0.12
+	elseif input.UserInputType == Enum.UserInputType.Gamepad1 or input.UserInputType == Enum.UserInputType.Gamepad2 then
+		if tostring(input.KeyCode) == "Enum.KeyCode.Thumbstick2" then
+			rightStickVec = Vector2.new(input.Position.X, input.Position.Y)
+		end
+	end
+end))
+trackConn(UserInputService.InputEnded:Connect(function(input)
+	if input.KeyCode == Enum.KeyCode.ButtonL2 then
+		l2Held = false
+	elseif input.UserInputType == Enum.UserInputType.MouseButton2 then
+		rmbHeld = false
+	elseif input.UserInputType == Enum.UserInputType.Gamepad1 or input.UserInputType == Enum.UserInputType.Gamepad2 then
+		if tostring(input.KeyCode) == "Enum.KeyCode.Thumbstick2" then
+			rightStickVec = Vector2.zero
+		end
+	elseif isFireInput(input) then
+		isFiring = false
+	end
+end))
+
+local function refreshAllProtButtons() for plr, entry in pairs(protButtons) do styleProtButton(entry.button, protectedPlayers[plr] == true) end end
+local function refreshAllExtraTexts() for _, fn in pairs(extraButtons) do SafeCall(fn) end end
+local function unloadScript() scriptActive = false; AUTO_DRINK_ENABLED = false; NOCLIP_ENABLED = false; updateNoclip(localPlayer.Character); clearToolConns(); SafeCall(function() RunService:UnbindFromRenderStep("BHR_AimLock") end); if env.BHR_AimConn then SafeCall(function() env.BHR_AimConn:Disconnect() end); env.BHR_AimConn = nil end; if type(env.BHR_Connections) == "table" then for _, conn in ipairs(env.BHR_Connections) do SafeCall(function() conn:Disconnect() end) end; table.clear(env.BHR_Connections) end; for _, gui in ipairs({ fovGui, screenGui, espGui }) do SafeCall(function() gui:Destroy() end) end end
+
+trackConn(vipToggleBtn.MouseButton1Click:Connect(function() vipPanel.Visible = not vipPanel.Visible end))
+trackConn(vipClose.MouseButton1Click:Connect(function() vipPanel.Visible = false end))
+trackConn(protAllVipBtn.MouseButton1Click:Connect(function() for _, plr in ipairs(Players:GetPlayers()) do if plr ~= localPlayer then protectedPlayers[plr] = true end end; refreshAllProtButtons() end))
+trackConn(unprotAllVipBtn.MouseButton1Click:Connect(function() table.clear(protectedPlayers); refreshAllProtButtons() end))
+trackConn(resetAimVipBtn.MouseButton1Click:Connect(function() lockedTarget = nil; resetMotionTracking(nil) end))
+trackConn(unloadVipBtn.MouseButton1Click:Connect(unloadScript))
+
+local modeCycle = { V1 = "V2", V2 = "V3", V3 = "V1" }
+trackConn(modeButton.MouseButton1Click:Connect(function() AIM_MODE = modeCycle[AIM_MODE] or "V2"; CFG.AIM_MODE = AIM_MODE; modeButton.Text = (AIM_MODE == "V3") and "AIM: V3 RPG" or ("AIM: " .. AIM_MODE); lockedTarget = nil; resetMotionTracking(nil) end))
+trackConn(dragToggleBtn.MouseButton1Click:Connect(function() DRAG_ENABLED = not DRAG_ENABLED; CFG.DRAG_ENABLED = DRAG_ENABLED; dragToggleBtn.Text = DRAG_ENABLED and "DRAG: ON" or "DRAG: OFF"; dragToggleBtn.BackgroundColor3 = DRAG_ENABLED and Color3.fromRGB(35, 85, 55) or Color3.fromRGB(85, 35, 35) end))
+trackConn(espButton.MouseButton1Click:Connect(function() ESP_ENABLED = not ESP_ENABLED; CFG.ESP_ENABLED = ESP_ENABLED; espButton.Text = ESP_ENABLED and "ESP: ON" or "ESP: OFF"; if not ESP_ENABLED then for _, esp in pairs(espList) do clearESPVisuals(esp) end end end))
+trackConn(lootButton.MouseButton1Click:Connect(function() LOOT_ESP_ENABLED = not LOOT_ESP_ENABLED; CFG.LOOT_ESP_ENABLED = LOOT_ESP_ENABLED; lootButton.Text = LOOT_ESP_ENABLED and "LOOT: ON" or "LOOT: OFF"; refreshAllExtraTexts() end))
+trackConn(predButton.MouseButton1Click:Connect(function() PREDICTION = not PREDICTION; CFG.PREDICTION = PREDICTION; predButton.Text = PREDICTION and "PRED: ON" or "PRED: OFF" end))
+trackConn(wallButton.MouseButton1Click:Connect(function() WALL_CHECK_AIM = not WALL_CHECK_AIM; CFG.WALL_CHECK_AIM = WALL_CHECK_AIM; wallButton.Text = WALL_CHECK_AIM and "WALL: ON" or "WALL: OFF" end))
+trackConn(fovToggleBtn.MouseButton1Click:Connect(function() SHOW_FOV = not SHOW_FOV; CFG.SHOW_FOV = SHOW_FOV; fovToggleBtn.Text = SHOW_FOV and "FOV: ON" or "FOV: OFF" end))
+trackConn(drinkBtn.MouseButton1Click:Connect(function() AUTO_DRINK_ENABLED = not AUTO_DRINK_ENABLED; CFG.AUTO_DRINK_ENABLED = AUTO_DRINK_ENABLED; drinkBtn.Text = AUTO_DRINK_ENABLED and "DRINK: ON" or "DRINK: OFF" end))
+trackConn(drinkMinus.MouseButton1Click:Connect(function() DRINK_HOLD_TIME = math.max(0.5, tonumber(string.format("%.1f", DRINK_HOLD_TIME - 0.5)) or 0.5); CFG.DRINK_HOLD_TIME = DRINK_HOLD_TIME; drinkTimeLabel.Text = string.format("DRINK: %.1fs", DRINK_HOLD_TIME) end))
+trackConn(drinkPlus.MouseButton1Click:Connect(function() DRINK_HOLD_TIME = math.min(15.0, tonumber(string.format("%.1f", DRINK_HOLD_TIME + 0.5)) or 3.5); CFG.DRINK_HOLD_TIME = DRINK_HOLD_TIME; drinkTimeLabel.Text = string.format("DRINK: %.1fs", DRINK_HOLD_TIME) end))
+trackConn(clearProtBtn.MouseButton1Click:Connect(function() table.clear(protectedPlayers); refreshAllProtButtons() end))
+trackConn(fovMinus.MouseButton1Click:Connect(function() FOV_SIZE = math.max(50, FOV_SIZE - 10); CFG.FOV_SIZE = FOV_SIZE end))
+trackConn(fovPlus.MouseButton1Click:Connect(function() FOV_SIZE = math.min(500, FOV_SIZE + 10); CFG.FOV_SIZE = FOV_SIZE end))
+trackConn(closeButton.MouseButton1Click:Connect(function() setUIVisible(false) end))
+
+syncAimbotVisuals()
+refreshAllExtraTexts()
+print("BHR VIP MAX - BLOO SPIN 10/10 loaded")
